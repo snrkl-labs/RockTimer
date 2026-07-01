@@ -51,6 +51,29 @@ static int32_t s_countdown_timer_id_max = 0;
 static AppTimer *s_app_timer = NULL;
 static int64_t s_last_activity = 0;
 
+/*
+ * sort the active timer list by duration ascending (feature 2)
+ *
+ * The MenuWindow draws timers in array order and the DetailWindow tracks its
+ * timer by pointer, so re-ordering the pointer array is safe: it only changes
+ * the displayed order, never invalidates a held timer. Called after any
+ * mutation that can change a timer's duration (load, create, edit). Insertion
+ * sort is ideal here — the array is tiny (<= COUNTDOWN_TIMERS_MAX) and usually
+ * already nearly sorted.
+ */
+static void prv_sort_countdown_timers(void) {
+  for (int ii = 1; ii < s_countdown_timers_count; ii++) {
+    CountdownTimer *key = s_countdown_timers[ii];
+    int64_t key_duration = countdown_timer_get_duration(key);
+    int jj = ii - 1;
+    while (jj >= 0 && countdown_timer_get_duration(s_countdown_timers[jj]) > key_duration) {
+      s_countdown_timers[jj + 1] = s_countdown_timers[jj];
+      jj--;
+    }
+    s_countdown_timers[jj + 1] = key;
+  }
+}
+
 static uint16_t prv_get_next_refresh_delay(void) {
   if (popup_window_get_topmost_window(s_popup_window)) {
     return POPUP_REFRESH_DELAY;
@@ -205,6 +228,8 @@ static void setting_window_complete_callback(int64_t duration, void *context) {
     countdown_timer_list_add(s_countdown_timers, COUNTDOWN_TIMERS_MAX,
       &s_countdown_timers_count, countdown_timer);
     countdown_timer_start(countdown_timer);
+    // feature 2: keep the list sorted by duration after inserting the new timer
+    prv_sort_countdown_timers();
     // update visuals
     menu_window_reload_data(s_menu_window);
     menu_window_refresh(s_menu_window);
@@ -220,6 +245,8 @@ static void setting_window_complete_callback(int64_t duration, void *context) {
   } else {
     countdown_timer_update(countdown_timer, duration, true);
     countdown_timer_start(countdown_timer);
+    // feature 2: the edited duration may change the timer's sort position
+    prv_sort_countdown_timers();
     detail_window_deep_refresh(s_detail_window);
     setting_window_pop(setting_window, true);
     // deal with timeline
@@ -291,11 +318,13 @@ static void detail_window_playpause_timer_callback(CountdownTimer *countdown_tim
 
 
 /*
- * DetailWindow delete timer callback
- * delete the timer currently in the detail view
+ * performs the actual deletion of a timer (feature 7)
+ *
+ * Split out from the DetailWindow delete callback so it can be invoked from the
+ * confirmation ActionMenu below rather than firing immediately on DOWN.
  */
 
-static void detail_window_delete_timer_callback(CountdownTimer *countdown_timer, void *context) {
+static void prv_perform_delete(CountdownTimer *countdown_timer) {
   // delete the Timeline pin
   if (countdown_timer_get_duration(countdown_timer) >= TIMELINE_MIN_LENGTH) {
     phone_delete_pin(countdown_timer);
@@ -334,6 +363,63 @@ static void detail_window_delete_timer_callback(CountdownTimer *countdown_timer,
   } else {
     s_app_timer = app_timer_register(POPUP_REFRESH_DELAY, app_timer_callback, NULL);
   }
+
+  // log activity
+  s_last_activity = countdown_timer_get_epoch_ms();
+}
+
+
+
+/*
+ * delete confirmation ActionMenu (feature 7)
+ *
+ * The DetailWindow's DOWN button (and, later, the touch lower-zone on Emery)
+ * routes to detail_window_delete_timer_callback, which now opens a small modal
+ * ActionMenu instead of deleting outright. "Delete" performs the deletion;
+ * "Cancel" or the Back button dismisses without deleting. Works identically on
+ * Flint and Emery.
+ */
+
+static void prv_delete_confirm_cb(ActionMenu *action_menu, const ActionMenuItem *action,
+                                  void *context) {
+  CountdownTimer *countdown_timer = (CountdownTimer*)action_menu_item_get_action_data(action);
+  if (countdown_timer != NULL) {
+    prv_perform_delete(countdown_timer);
+  }
+}
+
+static void prv_delete_cancel_cb(ActionMenu *action_menu, const ActionMenuItem *action,
+                                 void *context) {
+  // no-op: selecting an item closes the menu automatically, leaving the timer intact
+}
+
+static void prv_delete_menu_did_close(ActionMenu *action_menu,
+                                      const ActionMenuItem *performed_action, void *context) {
+  // free the hierarchy created for this confirmation
+  ActionMenuLevel *root = action_menu_get_root_level(action_menu);
+  action_menu_hierarchy_destroy(root, NULL, NULL);
+}
+
+/*
+ * DetailWindow delete timer callback
+ * asks for confirmation before deleting the timer in the detail view
+ */
+
+static void detail_window_delete_timer_callback(CountdownTimer *countdown_timer, void *context) {
+  ActionMenuLevel *root_level = action_menu_level_create(2);
+  action_menu_level_add_action(root_level, "Delete", prv_delete_confirm_cb, countdown_timer);
+  action_menu_level_add_action(root_level, "Cancel", prv_delete_cancel_cb, NULL);
+
+  ActionMenuConfig config = (ActionMenuConfig) {
+    .root_level = root_level,
+    .colors = {
+      .background = PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorWhite),
+      .foreground = GColorBlack,
+    },
+    .align = ActionMenuAlignCenter,
+    .did_close = prv_delete_menu_did_close,
+  };
+  action_menu_open(&config);
 
   // log activity
   s_last_activity = countdown_timer_get_epoch_ms();
@@ -408,6 +494,8 @@ static void initialize(void) {
   if (persist_exists(COUNTDOWN_TIMER_PERSIST_KEY)) {
     countdown_timer_list_load(s_countdown_timers, COUNTDOWN_TIMERS_MAX,
       &s_countdown_timers_count, COUNTDOWN_TIMER_PERSIST_KEY);
+    // feature 2: present the loaded list sorted by duration ascending
+    prv_sort_countdown_timers();
   }
   if (persist_exists(COUNTDOWN_TIMER_ID_PERSIST_KEY)) {
     s_countdown_timer_id_max = persist_read_int(COUNTDOWN_TIMER_ID_PERSIST_KEY);
