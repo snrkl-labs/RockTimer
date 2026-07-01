@@ -5,3 +5,10 @@ build
 CMakeLists.txt
 
 node_modules/
+
+# --- snrkl dev-environment conventions ---
+logs/
+*_secrets*
+*.env
+!*.env.template
+*.log

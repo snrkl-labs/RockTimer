@@ -1,5 +1,5 @@
 {
-  "version": "1.2.4",
+  "version": "0.1.0",
   "author": "Pebble",
   "private": true,
   "dependencies": {},
@@ -89,44 +89,28 @@
           "type": "png-trans",
           "name": "IMAGE_PLAY_TRANS",
           "file": "images/image_play_bw.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_ALARM",
-          "file": "images/image_alarm.png",
-          "targetPlatforms": ["aplite"]
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_SHREADER",
-          "file": "images/image_shreader.png",
-          "targetPlatforms": ["aplite"]
         }
       ]
     },
     "projectType": "native",
-    "uuid": "c64aae42-b822-4d6d-995b-bc7c38e843f4",
+    "uuid": "e447f78d-1135-48ac-a2b5-b71a6ed2b1c2",
     "messageKeys": {
       "KEY_TOTAL_TIME": 15,
       "KEY_UNIQUEID": 10,
       "KEY_DURATION": 5
     },
     "enableMultiJS": true,
-    "displayName": "Timer",
+    "displayName": "Rock Timer",
     "watchapp": {
       "onlyShownOnCommunication": false,
       "hiddenApp": false,
       "watchface": false
     },
     "targetPlatforms": [
-      "aplite",
-      "basalt",
-      "chalk",
       "diorite",
-      "emery",
-      "gabbro"
+      "emery"
     ],
     "capabilities": []
   },
-  "name": "Timer"
+  "name": "rocktimer"
 }
