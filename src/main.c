@@ -16,6 +16,7 @@
 #include "setting_window.h"
 #include "popup_window.h"
 #include "phone.h"
+#include "rocktimer_config.h"
 
 // constants
 #define COUNTDOWN_TIMER_PERSIST_KEY 72445846
@@ -214,7 +215,7 @@ static void app_timer_callback(void *data) {
  */
 
 static void popup_window_snooze_timer_callback(CountdownTimer *countdown_timer, void *context) {
-  countdown_timer_update(countdown_timer, COUNTDOWN_TIMER_SNOOZE_DELAY, false);
+  countdown_timer_update(countdown_timer, (int64_t)g_config.snooze_secs * 1000, false);
   countdown_timer_start(countdown_timer);
   popup_window_pop(s_popup_window, true);
   // show detail if not on top
@@ -423,6 +424,7 @@ static void prv_perform_delete(CountdownTimer *countdown_timer) {
  * row (with a blink) to activate. Works on Flint and Emery.
  */
 #define CONFIRM_LP_MS    400
+#define CONFIRM_DTAP_MS  350
 #define CONFIRM_FLASH_MS 90
 #define CONFIRM_FLASH_N  4
 #define CONFIRM_SLOP     8
@@ -434,6 +436,8 @@ static int s_confirm_sel = 0;   // 0 = Cancel, 1 = Delete
 #if defined(PBL_PLATFORM_EMERY)
 static AppTimer *s_confirm_lp = NULL;
 static AppTimer *s_confirm_flash = NULL;
+static AppTimer *s_confirm_dtap_timer = NULL;
+static int  s_confirm_dtap = -1;
 static int  s_confirm_press = -1;
 static int  s_confirm_start_y = 0;
 static int  s_confirm_flash_left = 0;
@@ -519,17 +523,25 @@ static void prv_confirm_flash_tick(void *d) {
     prv_confirm_activate(opt);
   }
 }
-static void prv_confirm_lp_fire(void *d) {
-  s_confirm_lp = NULL;
-  if (s_confirm_press < 0 || s_confirm_moved) {
-    return;
-  }
-  s_confirm_sel = s_confirm_press;
+static void prv_confirm_start_flash(int opt) {
+  s_confirm_sel = opt;
+  s_confirm_press = opt;
   s_confirm_flash_left = CONFIRM_FLASH_N;
   s_confirm_flash_on = false;
   if (s_confirm_layer) layer_mark_dirty(s_confirm_layer);
   if (s_confirm_flash) app_timer_cancel(s_confirm_flash);
   s_confirm_flash = app_timer_register(CONFIRM_FLASH_MS, prv_confirm_flash_tick, NULL);
+}
+static void prv_confirm_lp_fire(void *d) {
+  s_confirm_lp = NULL;
+  if (s_confirm_press < 0 || s_confirm_moved) {
+    return;
+  }
+  prv_confirm_start_flash(s_confirm_press);  // long-press held & still
+}
+static void prv_confirm_dtap_timeout(void *d) {
+  s_confirm_dtap_timer = NULL;
+  s_confirm_dtap = -1;
 }
 static void prv_confirm_touch(const TouchEvent *e, void *ctx) {
   if (s_confirm_layer == NULL) {
@@ -547,7 +559,7 @@ static void prv_confirm_touch(const TouchEvent *e, void *ctx) {
         app_timer_cancel(s_confirm_lp);
         s_confirm_lp = NULL;
       }
-      if (opt >= 0) {
+      if (opt >= 0 && config_long_press_activates()) {
         s_confirm_lp = app_timer_register(CONFIRM_LP_MS, prv_confirm_lp_fire, NULL);
       }
       break;
@@ -561,12 +573,27 @@ static void prv_confirm_touch(const TouchEvent *e, void *ctx) {
         }
       }
       break;
-    case TouchEvent_Liftoff:
+    case TouchEvent_Liftoff: {
+      bool short_tap = !s_confirm_moved && s_confirm_press >= 0;
+      int opt = s_confirm_press;
       if (s_confirm_lp) {
         app_timer_cancel(s_confirm_lp);
         s_confirm_lp = NULL;
       }
+      if (short_tap && config_double_tap_activates()) {
+        if (s_confirm_dtap_timer != NULL && s_confirm_dtap == opt) {  // second tap
+          app_timer_cancel(s_confirm_dtap_timer);
+          s_confirm_dtap_timer = NULL;
+          s_confirm_dtap = -1;
+          prv_confirm_start_flash(opt);
+        } else {  // first tap
+          if (s_confirm_dtap_timer) app_timer_cancel(s_confirm_dtap_timer);
+          s_confirm_dtap = opt;
+          s_confirm_dtap_timer = app_timer_register(CONFIRM_DTAP_MS, prv_confirm_dtap_timeout, NULL);
+        }
+      }
       break;
+    }
   }
 }
 #endif
@@ -581,6 +608,7 @@ static void prv_confirm_disappear(Window *w) {
   touch_service_unsubscribe();
   if (s_confirm_lp) { app_timer_cancel(s_confirm_lp); s_confirm_lp = NULL; }
   if (s_confirm_flash) { app_timer_cancel(s_confirm_flash); s_confirm_flash = NULL; }
+  if (s_confirm_dtap_timer) { app_timer_cancel(s_confirm_dtap_timer); s_confirm_dtap_timer = NULL; }
   s_confirm_flash_left = 0;
 #endif
 }
@@ -676,7 +704,20 @@ static void menu_window_click_callback(uint8_t index, void *context) {
  * initialize the program
  */
 
+// AppMessage config from the phone (Clay). Persisted in config_handle_inbox;
+// presets/snooze/vibe are read fresh where used, so just refresh the menu.
+static void prv_config_inbox_received(DictionaryIterator *iter, void *context) {
+  config_handle_inbox(iter);
+  if (s_menu_window != NULL) {
+    menu_window_refresh(s_menu_window);
+  }
+}
+
 static void initialize(void) {
+  // load settings, then connect to phone (register our config inbox first so it
+  // survives phone_connect opening AppMessage)
+  config_load();
+  app_message_register_inbox_received(prv_config_inbox_received);
   // connect to phone
   phone_connect();
   // load the CountdownTimer data

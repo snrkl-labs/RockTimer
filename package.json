@@ -2,7 +2,9 @@
   "version": "0.8.0",
   "author": "Pebble",
   "private": true,
-  "dependencies": {},
+  "dependencies": {
+    "pebble-clay": "^1.0.4"
+  },
   "keywords": [
     "pebble-app"
   ],
@@ -97,7 +99,11 @@
     "messageKeys": {
       "KEY_TOTAL_TIME": 15,
       "KEY_UNIQUEID": 10,
-      "KEY_DURATION": 5
+      "KEY_DURATION": 5,
+      "CFG_PRESETS": 100,
+      "CFG_ACTIVATION": 101,
+      "CFG_SNOOZE": 102,
+      "CFG_VIBE": 103
     },
     "enableMultiJS": true,
     "displayName": "Rock Timer",

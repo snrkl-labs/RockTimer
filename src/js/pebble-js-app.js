@@ -1,3 +1,67 @@
+// ********** Config page (Clay) ********** //
+var Clay = require('pebble-clay');
+var clayConfig = [
+  { "type": "heading", "defaultValue": "Rock Timer" },
+  { "type": "text", "defaultValue": "Settings sync to the watch." },
+  {
+    "type": "section",
+    "items": [
+      { "type": "heading", "defaultValue": "Presets" },
+      {
+        "type": "input",
+        "messageKey": "CFG_PRESETS",
+        "label": "Durations (minutes, comma-separated)",
+        "defaultValue": "5,10,15,30,45",
+        "attributes": { "placeholder": "5,10,15,30,45" }
+      }
+    ]
+  },
+  {
+    "type": "section",
+    "items": [
+      { "type": "heading", "defaultValue": "Touch" },
+      {
+        "type": "select",
+        "messageKey": "CFG_ACTIVATION",
+        "label": "Activation gesture",
+        "defaultValue": "0",
+        "options": [
+          { "label": "Long press", "value": "0" },
+          { "label": "Double tap", "value": "1" },
+          { "label": "Both", "value": "2" }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "section",
+    "items": [
+      { "type": "heading", "defaultValue": "Alarm" },
+      {
+        "type": "input",
+        "messageKey": "CFG_SNOOZE",
+        "label": "Snooze (seconds)",
+        "defaultValue": "60",
+        "attributes": { "type": "number", "min": "5", "max": "3600" }
+      },
+      {
+        "type": "select",
+        "messageKey": "CFG_VIBE",
+        "label": "Vibration",
+        "defaultValue": "0",
+        "options": [
+          { "label": "Short", "value": "0" },
+          { "label": "Long", "value": "1" },
+          { "label": "Double", "value": "2" },
+          { "label": "Off", "value": "3" }
+        ]
+      }
+    ]
+  },
+  { "type": "submit", "defaultValue": "Save" }
+];
+var clay = new Clay(clayConfig);
+
 // ********** Timeline ********** //
 // "Exersized" pin
 var timerPIN = {

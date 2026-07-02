@@ -45,6 +45,7 @@
 #include <pebble.h>
 #include "popup_window.h"
 #include "countdown_timer.h"
+#include "rocktimer_config.h"
 
 /*******************************************************************************
  * CONSTANTS
@@ -226,14 +227,25 @@ static void layers_center_in_window(PopupWindow *popup_window) {
 static void app_timer_vibe_callback(void *data) {
   int num_vibes_left = (int)data;
   if (num_vibes_left != 0) {
-    // start vibration
-    static const uint32_t vibe_seg[] = {300, 200, 300, 200, 300};
-    const VibePattern pat_vibe = {
-      .durations = vibe_seg,
-      .num_segments = ARRAY_LENGTH(vibe_seg),
-    };
-    vibes_enqueue_custom_pattern(pat_vibe);
-
+    // vibration pattern per the user's setting (Off = silent)
+    if (g_config.vibe != VIBE_OFF) {
+      static const uint32_t seg_short[]  = {300};
+      static const uint32_t seg_long[]   = {800};
+      static const uint32_t seg_double[] = {300, 200, 300, 200, 300};
+      VibePattern pat_vibe;
+      switch (g_config.vibe) {
+        case VIBE_LONG:
+          pat_vibe = (VibePattern){ .durations = seg_long, .num_segments = ARRAY_LENGTH(seg_long) };
+          break;
+        case VIBE_DOUBLE:
+          pat_vibe = (VibePattern){ .durations = seg_double, .num_segments = ARRAY_LENGTH(seg_double) };
+          break;
+        default:
+          pat_vibe = (VibePattern){ .durations = seg_short, .num_segments = ARRAY_LENGTH(seg_short) };
+          break;
+      }
+      vibes_enqueue_custom_pattern(pat_vibe);
+    }
     --num_vibes_left;
     s_app_timer = app_timer_register(2300, app_timer_vibe_callback, (void*)num_vibes_left);
   }

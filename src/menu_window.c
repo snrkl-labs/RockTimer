@@ -14,6 +14,7 @@
 #include <pebble.h>
 #include "menu_window.h"
 #include "countdown_timer.h"
+#include "rocktimer_config.h"
 
 // Constants
 #ifdef PBL_ROUND
@@ -52,6 +53,7 @@
 #define FLING_FRICT_D   100
 #define FLING_MIN_PX    2      // stop below this momentum
 #define LONG_PRESS_MS   400    // hold (without moving) this long to select a row
+#define DOUBLE_TAP_MS   350    // second tap within this window = a double tap
 #define FLASH_MS        90     // per blink toggle before the row opens
 #define FLASH_TOGGLES   4      // invert/uninvert blinks on select
 
@@ -91,6 +93,8 @@ static AppTimer *s_flash_timer = NULL;
 static int  s_press_row = -1;    //< row under a current press (candidate)
 static int  s_flash_left = 0;    //< remaining blink toggles before opening
 static bool s_flash_on = false;  //< current blink phase
+static AppTimer *s_dtap_timer = NULL;  //< double-tap window
+static int  s_dtap_row = -1;           //< row of the first tap
 #endif
 
 
@@ -368,6 +372,11 @@ static void prv_long_press(void *data) {
   s_press_row = -1;
 }
 
+static void prv_dtap_timeout(void *data) {
+  s_dtap_timer = NULL;
+  s_dtap_row = -1;
+}
+
 static void prv_touch_handler(const TouchEvent *event, void *context) {
   MenuWindow *mw = s_active;
   if (mw == NULL || mw->list == NULL) {
@@ -387,8 +396,11 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
       s_press_row = (row >= 0 && row < (int)prv_rows(mw)) ? row : -1;
       if (s_lp_timer) {
         app_timer_cancel(s_lp_timer);
+        s_lp_timer = NULL;
       }
-      s_lp_timer = app_timer_register(LONG_PRESS_MS, prv_long_press, NULL);
+      if (config_long_press_activates()) {
+        s_lp_timer = app_timer_register(LONG_PRESS_MS, prv_long_press, NULL);
+      }
       break;
     }
     case TouchEvent_PositionUpdate: {
@@ -404,11 +416,12 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
       layer_mark_dirty(mw->list);
       break;
     }
-    case TouchEvent_Liftoff:
-      if (s_lp_timer) {  // released before the long-press fired -> not a select
+    case TouchEvent_Liftoff: {
+      bool short_tap = !s_touch_moved && s_press_row >= 0;  // LP hadn't fired
+      int tap_row = s_press_row;
+      if (s_lp_timer) {
         app_timer_cancel(s_lp_timer);
         s_lp_timer = NULL;
-        s_press_row = -1;
       }
       if (s_touch_moved) {
         // fling: keep scrolling in the drag direction (scroll = -finger)
@@ -419,8 +432,23 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
           }
           s_fling_timer = app_timer_register(FLING_TICK_MS, prv_fling_tick, NULL);
         }
+      } else if (short_tap && config_double_tap_activates()) {
+        if (s_dtap_timer != NULL && s_dtap_row == tap_row) {  // second tap -> open
+          app_timer_cancel(s_dtap_timer);
+          s_dtap_timer = NULL;
+          s_dtap_row = -1;
+          prv_flash_and_activate(mw, tap_row);
+        } else {  // first tap -> arm the double-tap window
+          if (s_dtap_timer) {
+            app_timer_cancel(s_dtap_timer);
+          }
+          s_dtap_row = tap_row;
+          s_dtap_timer = app_timer_register(DOUBLE_TAP_MS, prv_dtap_timeout, NULL);
+        }
       }
+      s_press_row = -1;
       break;
+    }
   }
 }
 #endif
@@ -480,6 +508,11 @@ static void prv_window_disappear(Window *window) {
   touch_service_unsubscribe();
   prv_fling_stop();
   prv_lp_cancel();
+  if (s_dtap_timer) {
+    app_timer_cancel(s_dtap_timer);
+    s_dtap_timer = NULL;
+    s_dtap_row = -1;
+  }
 #endif
 }
 

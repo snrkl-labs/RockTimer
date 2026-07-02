@@ -29,6 +29,7 @@
 #include "setting_window.h"
 #include "countdown_timer.h"
 #include "selection_layer.h"
+#include "rocktimer_config.h"
 
 #define MSEC_IN_SEC 1000
 #define MSEC_IN_MIN 60000
@@ -41,9 +42,8 @@
 #define TIMER_MINIMUM_DURATION 5000 // milliseconds
 #define TIMELINE_MINIMUM_DURATION 900000 // milliseconds
 
-// Pre-fab presets, offered in the new-timer flow (feature 1 redesign).
-#define PRESET_COUNT 5
-static const uint8_t s_preset_minutes[PRESET_COUNT] = {5, 10, 15, 30, 45};
+// Pre-fab presets are user-configurable (phone settings): read from g_config.
+#define PRESET_COUNT (g_config.preset_count)
 
 
 
@@ -125,7 +125,7 @@ static void prv_preset_label(SettingWindow *sw, char *buf, size_t n) {
   if (sw->preset_index <= 0) {
     snprintf(buf, n, "Presets");
   } else {
-    snprintf(buf, n, "%d", (int)s_preset_minutes[sw->preset_index - 1]);
+    snprintf(buf, n, "%d", (int)g_config.presets[sw->preset_index - 1]);
   }
 }
 
@@ -156,7 +156,7 @@ static int64_t prv_manual_duration(SettingWindow *sw) {
 // manually entered H/M/S when no preset is selected.
 static void prv_complete(SettingWindow *sw) {
   int64_t duration = (sw->preset_index > 0)
-    ? (int64_t)s_preset_minutes[sw->preset_index - 1] * MSEC_IN_MIN
+    ? (int64_t)g_config.presets[sw->preset_index - 1] * MSEC_IN_MIN
     : prv_manual_duration(sw);
   sw->callbacks.setting_complete(duration, sw);
 }
@@ -178,6 +178,7 @@ static void prv_complete(SettingWindow *sw) {
 #define PICK_FLING_MIN     2
 #define PICK_TAP_SLOP      8
 #define PICK_LONG_PRESS_MS 400
+#define PICK_DTAP_MS       350
 #define PICK_FLASH_MS      90
 #define PICK_FLASH_TOGGLES 4      // invert/uninvert blinks before choosing
 
@@ -193,6 +194,7 @@ static bool s_pick_moved = false, s_pick_pressing = false;
 static int  s_pick_momentum = 0;
 static AppTimer *s_pick_fling_timer = NULL;
 static AppTimer *s_pick_lp_timer = NULL;
+static AppTimer *s_pick_dtap_timer = NULL;
 static AppTimer *s_pick_flash_timer = NULL;
 static int  s_pick_flash_left = 0;
 static bool s_pick_flash_on = false;
@@ -205,7 +207,7 @@ static int prv_pick_selected(void) {
 }
 
 static int prv_pick_minutes(int i) {
-  return s_preset_minutes[((i % PRESET_COUNT) + PRESET_COUNT) % PRESET_COUNT];
+  return g_config.presets[((i % PRESET_COUNT) + PRESET_COUNT) % PRESET_COUNT];
 }
 
 static void prv_picker_choose_idx(int i) {
@@ -291,21 +293,29 @@ static void prv_pick_flash_tick(void *data) {
   }
 }
 
+// Blink the centred item, then choose it.
+static void prv_pick_start_flash(void) {
+  s_pick_flash_left = PICK_FLASH_TOGGLES;
+  s_pick_flash_on = false;
+  if (s_picker_layer) {
+    layer_mark_dirty(s_picker_layer);
+  }
+  if (s_pick_flash_timer) {
+    app_timer_cancel(s_pick_flash_timer);
+  }
+  s_pick_flash_timer = app_timer_register(PICK_FLASH_MS, prv_pick_flash_tick, NULL);
+}
+
 static void prv_pick_lp_fire(void *data) {
   s_pick_lp_timer = NULL;
   if (s_pick_pressing && !s_pick_moved) {
-    // blink the centred item, then choose it
-    s_pick_flash_left = PICK_FLASH_TOGGLES;
-    s_pick_flash_on = false;
-    if (s_picker_layer) {
-      layer_mark_dirty(s_picker_layer);
-    }
-    if (s_pick_flash_timer) {
-      app_timer_cancel(s_pick_flash_timer);
-    }
-    s_pick_flash_timer = app_timer_register(PICK_FLASH_MS, prv_pick_flash_tick, NULL);
+    prv_pick_start_flash();  // long-press held & still -> choose
   }
   s_pick_pressing = false;
+}
+
+static void prv_pick_dtap_timeout(void *data) {
+  s_pick_dtap_timer = NULL;
 }
 
 static void prv_picker_touch(const TouchEvent *event, void *context) {
@@ -323,8 +333,11 @@ static void prv_picker_touch(const TouchEvent *event, void *context) {
       s_pick_pressing = true;
       if (s_pick_lp_timer) {
         app_timer_cancel(s_pick_lp_timer);
+        s_pick_lp_timer = NULL;
       }
-      s_pick_lp_timer = app_timer_register(PICK_LONG_PRESS_MS, prv_pick_lp_fire, NULL);
+      if (config_long_press_activates()) {
+        s_pick_lp_timer = app_timer_register(PICK_LONG_PRESS_MS, prv_pick_lp_fire, NULL);
+      }
       break;
     case TouchEvent_PositionUpdate: {
       int dy = event->y - s_pick_start_y;
@@ -341,7 +354,8 @@ static void prv_picker_touch(const TouchEvent *event, void *context) {
       layer_mark_dirty(s_picker_layer);
       break;
     }
-    case TouchEvent_Liftoff:
+    case TouchEvent_Liftoff: {
+      bool short_tap = s_pick_pressing && !s_pick_moved;
       if (s_pick_lp_timer) {
         app_timer_cancel(s_pick_lp_timer);
         s_pick_lp_timer = NULL;
@@ -357,9 +371,18 @@ static void prv_picker_touch(const TouchEvent *event, void *context) {
           s_pick_scroll = prv_pick_selected() * PICK_ITEM_H;  // snap
           layer_mark_dirty(s_picker_layer);
         }
+      } else if (short_tap && config_double_tap_activates()) {
+        if (s_pick_dtap_timer != NULL) {  // second tap -> choose the centred item
+          app_timer_cancel(s_pick_dtap_timer);
+          s_pick_dtap_timer = NULL;
+          prv_pick_start_flash();
+        } else {  // first tap -> arm the double-tap window
+          s_pick_dtap_timer = app_timer_register(PICK_DTAP_MS, prv_pick_dtap_timeout, NULL);
+        }
       }
       s_pick_pressing = false;
       break;
+    }
   }
 }
 #endif
@@ -394,6 +417,10 @@ static void prv_picker_disappear(Window *window) {
   if (s_pick_flash_timer) {
     app_timer_cancel(s_pick_flash_timer);
     s_pick_flash_timer = NULL;
+  }
+  if (s_pick_dtap_timer) {
+    app_timer_cancel(s_pick_dtap_timer);
+    s_pick_dtap_timer = NULL;
   }
   if (s_picker_owner != NULL) {
     touch_service_subscribe(prv_touch_handler, s_picker_owner);  // resume chip taps
