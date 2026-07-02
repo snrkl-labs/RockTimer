@@ -3,6 +3,14 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.12.00 — 2026-07-03
+
+### Changed
+- **New app icon** (operator revision): a cleaner hourglass — black frame with
+  orange sand (Emery) and a crisp 1-bit version (Flint). Replaces the v0.10
+  blue-tile icon. Store marketing icons (80×80, 144×144) are kept in
+  `assets/icon-export/` for the app-store listing.
+
 ## 1.2.4-snrkl-v0.11.00 — 2026-07-03
 
 ### Changed
