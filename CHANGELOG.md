@@ -3,6 +3,24 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.05.00 — 2026-07-02
+
+### Changed
+- **New preset picker**: replaced the (non-touch) system menu with a custom
+  modal — a centre-selected, looping scrolling list of the presets (increasing
+  downward), driven by **both touch** (tap upper/lower to scroll, centre to
+  choose) **and buttons** (up/down/select). Opened from the "Presets" chip by
+  tapping it or pressing UP/DOWN when it's focused.
+- Preset chip shows just the number (no "min").
+
+### Fixed
+- **Timer-list text overlap**: named rows had the countdown time colliding with
+  the progress bar. Cells are taller now so name + time + bar all fit.
+
+### Known / next
+- The timer list is tap-enabled but does not yet **scroll by touch** (buttons
+  scroll it) — next up.
+
 ## 1.2.4-snrkl-v0.04.00 — 2026-07-02
 
 ### Added
