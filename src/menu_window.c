@@ -161,7 +161,7 @@ static void menu_cell_draw(GContext *ctx, const Layer *layer, char *title, GBitm
 // (mutable, running) active timers: a solid vertical bar on the RHS.
 static void menu_cell_draw_prefab_marker(GContext *ctx, const Layer *layer) {
   GRect b = layer_get_bounds(layer);
-  const int16_t bar_w = 5;
+  const int16_t bar_w = 10;
   const int16_t bar_margin = 6;
   GRect bar = GRect(b.size.w - bar_w - bar_margin, b.size.h / 4, bar_w, b.size.h / 2);
 #ifdef PBL_COLOR
@@ -194,11 +194,19 @@ static void menu_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
   bool is_prefab = menu_window->callbacks.is_prefab &&
                    menu_window->callbacks.is_prefab(cell_index->row - 1, context);
   if (is_prefab) {
-    // pre-fab: just its duration text plus the durable RHS bar. No play/pause
-    // icon (never runs) and no progress bar (nothing to progress).
+    // pre-fab: duration text plus the durable RHS bar. No play/pause icon (never
+    // runs) and no progress bar (nothing to progress). The text is indented by
+    // the icon width so it lines up with the active-timer rows, which draw their
+    // text after the play/pause icon.
     char *buff = countdown_timer_format_own_buff(countdown_timer);
-    menu_cell_draw(ctx, cell_layer, buff, NULL, 0, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-      MENU_CELL_CENTERED, GColorBlack, GColorWhite);
+    GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+    GRect lay_bounds = layer_get_bounds(cell_layer);
+    int16_t icon_w = gbitmap_get_bounds(menu_window->pause_icon).size.w;
+    GSize txt_size = graphics_text_layout_get_content_size(buff, font, lay_bounds,
+      GTextOverflowModeFill, GTextAlignmentLeft);
+    GRect txt_bounds = GRect(icon_w, (lay_bounds.size.h - txt_size.h) / 2 -
+      txt_size.h * MENU_CELL_TEXT_Y_BUFF_RATIO, lay_bounds.size.w - icon_w, txt_size.h);
+    graphics_draw_text(ctx, buff, font, txt_bounds, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     menu_cell_draw_prefab_marker(ctx, cell_layer);
   } else {
     char *buff = countdown_timer_format_own_buff(countdown_timer);
