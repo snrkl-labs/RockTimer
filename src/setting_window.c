@@ -120,12 +120,12 @@ static void update_sub_text(SettingWindow *setting_window) {
  * PRE-FAB PRESET SELECTOR (feature 1 redesign)
  */
 
-// Label for the preset chip: "Presets" when none chosen, else "<n> min".
+// Label for the preset chip: "Presets" when none chosen, else just the number.
 static void prv_preset_label(SettingWindow *sw, char *buf, size_t n) {
   if (sw->preset_index <= 0) {
     snprintf(buf, n, "Presets");
   } else {
-    snprintf(buf, n, "%d min", (int)s_preset_minutes[sw->preset_index - 1]);
+    snprintf(buf, n, "%d", (int)s_preset_minutes[sw->preset_index - 1]);
   }
 }
 
@@ -161,46 +161,128 @@ static void prv_complete(SettingWindow *sw) {
   sw->callbacks.setting_complete(duration, sw);
 }
 
-#if defined(PBL_PLATFORM_EMERY)
-// Emery: tapping the chip opens a single-choice preset picker.
-static void prv_touch_handler(const TouchEvent *event, void *context);  // fwd decl
+// ---- Preset picker modal: a looping, centre-selected scrolling list driven by
+// BOTH touch (tap upper/lower to scroll, centre to choose) and buttons
+// (up/down/select). The list is a large virtual row count over the 5 presets so
+// it loops effectively forever; presets increase going down. ----
+#define PICKER_VIRTUAL_ROWS 1000
+#define PICKER_CELL_H 44
 
-static void prv_preset_menu_perform(ActionMenu *action_menu, const ActionMenuItem *action,
-                                    void *context) {
-  SettingWindow *sw = (SettingWindow*)context;
-  sw->preset_index = (int8_t)(intptr_t)action_menu_item_get_action_data(action);
+static Window       *s_picker_window = NULL;
+static MenuLayer    *s_picker_menu = NULL;
+static SettingWindow *s_picker_owner = NULL;
+
+#if defined(PBL_PLATFORM_EMERY)
+static void prv_touch_handler(const TouchEvent *event, void *context);  // fwd decl
+#endif
+
+static uint16_t prv_picker_num_rows(MenuLayer *ml, uint16_t section, void *ctx) {
+  return PICKER_VIRTUAL_ROWS;
+}
+
+static int16_t prv_picker_cell_height(MenuLayer *ml, MenuIndex *ci, void *ctx) {
+  return PICKER_CELL_H;
+}
+
+static void prv_picker_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ci, void *c) {
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%d", (int)s_preset_minutes[ci->row % PRESET_COUNT]);
+  GRect b = layer_get_bounds(cell);
+  b.origin.y += (b.size.h - 30) / 2;
+  graphics_draw_text(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), b,
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
+static void prv_picker_choose(uint16_t row) {
+  SettingWindow *sw = s_picker_owner;
+  if (sw == NULL) {
+    return;
+  }
+  sw->preset_index = (row % PRESET_COUNT) + 1;  // maps to s_preset_minutes[index-1]
+  window_stack_remove(s_picker_window, false);
   prv_complete(sw);
 }
 
-static void prv_preset_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *performed,
-                                      void *context) {
-  action_menu_hierarchy_destroy(action_menu_get_root_level(action_menu), NULL, NULL);
-  // resume receiving chip taps now that the picker has closed
-  touch_service_subscribe(prv_touch_handler, context);
+static void prv_picker_select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
+  prv_picker_choose(ci->row);
 }
 
-static char s_preset_labels[PRESET_COUNT][12];  // must outlive the ActionMenu
-
-static void prv_open_preset_picker(SettingWindow *sw) {
-  ActionMenuLevel *root = action_menu_level_create(PRESET_COUNT);
-  for (int i = 0; i < PRESET_COUNT; i++) {
-    snprintf(s_preset_labels[i], sizeof(s_preset_labels[i]), "%d min", (int)s_preset_minutes[i]);
-    action_menu_level_add_action(root, s_preset_labels[i], prv_preset_menu_perform,
-      (void*)(intptr_t)(i + 1));
+#if defined(PBL_PLATFORM_EMERY)
+static void prv_picker_touch(const TouchEvent *event, void *context) {
+  if (event->type != TouchEvent_Liftoff || s_picker_menu == NULL) {
+    return;
   }
-  ActionMenuConfig config = (ActionMenuConfig) {
-    .root_level = root,
-    .colors = { .background = sw->highlight_color, .foreground = GColorBlack },
-    .align = ActionMenuAlignCenter,
-    .did_close = prv_preset_menu_did_close,
-    .context = sw,
-  };
-  // hand touch to the picker while it's open (otherwise our chip handler eats
-  // the taps and the picker can't be tapped); resumed in did_close
-  touch_service_unsubscribe();
-  action_menu_open(&config);
+  int16_t h = layer_get_bounds(window_get_root_layer(s_picker_window)).size.h;
+  if (event->y < h / 3) {
+    menu_layer_set_selected_next(s_picker_menu, true, MenuRowAlignCenter, true);
+  } else if (event->y > 2 * h / 3) {
+    menu_layer_set_selected_next(s_picker_menu, false, MenuRowAlignCenter, true);
+  } else {
+    prv_picker_choose(menu_layer_get_selected_index(s_picker_menu).row);
+  }
+}
+#endif
+
+static void prv_picker_appear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_picker_touch, NULL);
+#endif
 }
 
+static void prv_picker_disappear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();
+  if (s_picker_owner != NULL) {
+    touch_service_subscribe(prv_touch_handler, s_picker_owner);  // resume chip taps
+  }
+#endif
+}
+
+static void prv_picker_load(Window *window) {
+  GRect b = layer_get_bounds(window_get_root_layer(window));
+  s_picker_menu = menu_layer_create(b);
+  menu_layer_set_center_focused(s_picker_menu, true);   // middle item is the selection
+  menu_layer_set_callbacks(s_picker_menu, NULL, (MenuLayerCallbacks){
+    .get_num_rows = prv_picker_num_rows,
+    .get_cell_height = prv_picker_cell_height,
+    .draw_row = prv_picker_draw_row,
+    .select_click = prv_picker_select_click,
+  });
+  menu_layer_set_highlight_colors(s_picker_menu,
+    PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorBlack),
+    PBL_IF_COLOR_ELSE(GColorBlack, GColorWhite));
+  menu_layer_set_click_config_onto_window(s_picker_menu, window);
+  layer_add_child(window_get_root_layer(window), menu_layer_get_layer(s_picker_menu));
+  // start mid-list on a multiple of PRESET_COUNT so the centred item is "5"
+  uint16_t start = PICKER_VIRTUAL_ROWS / 2;
+  start -= start % PRESET_COUNT;
+  menu_layer_set_selected_index(s_picker_menu, MenuIndex(0, start), MenuRowAlignCenter, false);
+}
+
+static void prv_picker_unload(Window *window) {
+  menu_layer_destroy(s_picker_menu);
+  s_picker_menu = NULL;
+  window_destroy(s_picker_window);
+  s_picker_window = NULL;
+}
+
+static void prv_open_picker(SettingWindow *sw) {
+  s_picker_owner = sw;
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();  // chip handler off; the picker subscribes on appear
+#endif
+  s_picker_window = window_create();
+  window_set_window_handlers(s_picker_window, (WindowHandlers){
+    .load = prv_picker_load,
+    .unload = prv_picker_unload,
+    .appear = prv_picker_appear,
+    .disappear = prv_picker_disappear,
+  });
+  window_stack_push(s_picker_window, true);
+}
+
+#if defined(PBL_PLATFORM_EMERY)
+// Emery: tapping the chip opens the picker.
 static void prv_touch_handler(const TouchEvent *event, void *context) {
   SettingWindow *sw = (SettingWindow*)context;
   if (event->type != TouchEvent_Liftoff || sw->preset_layer == NULL) {
@@ -209,14 +291,14 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
   GRect f = layer_get_frame(sw->preset_layer);
   GPoint pt = GPoint(event->x, event->y);
   if (grect_contains_point(&f, &pt)) {
-    prv_open_preset_picker(sw);
+    prv_open_picker(sw);
   }
 }
 #endif
 
-// Preset chip button navigation (BOTH platforms): after H/M/S, SELECT lands
-// focus on the chip; UP/DOWN cycle it, SELECT completes, BACK returns to H/M/S.
-// (Emery additionally lets you tap the chip to open the picker above.)
+// Preset chip button navigation (both platforms). SELECT past seconds focuses
+// the chip. From the chip: UP/DOWN open the picker, SELECT completes with the
+// manually entered time, BACK returns to H/M/S.
 static void prv_preset_click_config(void *context);
 
 static void prv_enter_preset_focus(SettingWindow *sw) {
@@ -233,20 +315,12 @@ static void prv_exit_preset_focus(SettingWindow *sw) {
   layer_mark_dirty(sw->preset_layer);
 }
 
-static void prv_preset_up(ClickRecognizerRef recognizer, void *context) {
-  SettingWindow *sw = (SettingWindow*)context;
-  sw->preset_index = (sw->preset_index + 1) % (PRESET_COUNT + 1);
-  layer_mark_dirty(sw->preset_layer);
+static void prv_preset_open(ClickRecognizerRef recognizer, void *context) {
+  prv_open_picker((SettingWindow*)context);
 }
 
-static void prv_preset_down(ClickRecognizerRef recognizer, void *context) {
-  SettingWindow *sw = (SettingWindow*)context;
-  sw->preset_index = (sw->preset_index + PRESET_COUNT) % (PRESET_COUNT + 1);
-  layer_mark_dirty(sw->preset_layer);
-}
-
-static void prv_preset_select(ClickRecognizerRef recognizer, void *context) {
-  prv_complete((SettingWindow*)context);
+static void prv_preset_complete(ClickRecognizerRef recognizer, void *context) {
+  prv_complete((SettingWindow*)context);  // manual entry (no preset chosen)
 }
 
 static void prv_preset_back(ClickRecognizerRef recognizer, void *context) {
@@ -258,9 +332,9 @@ static void prv_preset_click_config(void *context) {
   window_set_click_context(BUTTON_ID_DOWN, context);
   window_set_click_context(BUTTON_ID_SELECT, context);
   window_set_click_context(BUTTON_ID_BACK, context);
-  window_single_click_subscribe(BUTTON_ID_UP, prv_preset_up);
-  window_single_click_subscribe(BUTTON_ID_DOWN, prv_preset_down);
-  window_single_click_subscribe(BUTTON_ID_SELECT, prv_preset_select);
+  window_single_click_subscribe(BUTTON_ID_UP, prv_preset_open);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_preset_open);
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_preset_complete);
   window_single_click_subscribe(BUTTON_ID_BACK, prv_preset_back);
 }
 

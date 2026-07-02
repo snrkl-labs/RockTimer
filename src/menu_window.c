@@ -34,23 +34,28 @@
 #define MENU_CELL_PROG_THICK 2
 #endif
 #define MENU_CELL_TEXT_Y_BUFF_RATIO 0.2
-#define MENU_LAYER_DEFAULT_CELL_HEIGHT 52
 #define MENU_LAYER_SELECTED_CELL_HEIGHT 65
 
-// Larger fonts on Emery (Pebble Time 2) — bigger screen, easier reading.
-// In a named cell the name is the primary label (bigger) with the time beneath.
+// Cell height must fit the two-line named layout (name + time) plus the progress
+// bar, or the time line collides with the bar. Taller on Emery for its bigger
+// fonts. This value is also the touch row-mapping unit (must match the drawn
+// height), so the whole cell is a uniform height.
+// Larger fonts on Emery (Pebble Time 2). In a named cell the name is the primary
+// label (bigger) with the time beneath it.
 #if defined(PBL_PLATFORM_EMERY)
-#define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // unnamed active + prefab time
+#define MENU_LAYER_DEFAULT_CELL_HEIGHT 64
+#define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // unnamed active time
 #define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // name line in a named cell
 #define MENU_NAMED_TIME_FONT_KEY FONT_KEY_GOTHIC_24       // time line beneath a name
 #define MENU_NAME_LINE_H 30                               // single-line height for the name
-#define MENU_NAMED_TIME_LINE_H 26
+#define MENU_NAMED_TIME_LINE_H 24
 #else
+#define MENU_LAYER_DEFAULT_CELL_HEIGHT 50
 #define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
 #define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
 #define MENU_NAMED_TIME_FONT_KEY FONT_KEY_GOTHIC_18
-#define MENU_NAME_LINE_H 26
-#define MENU_NAMED_TIME_LINE_H 20
+#define MENU_NAME_LINE_H 24
+#define MENU_NAMED_TIME_LINE_H 18
 #endif
 
 
