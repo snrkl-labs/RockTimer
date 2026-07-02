@@ -43,10 +43,14 @@
 #define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // unnamed active + prefab time
 #define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // name line in a named cell
 #define MENU_NAMED_TIME_FONT_KEY FONT_KEY_GOTHIC_24       // time line beneath a name
+#define MENU_NAME_LINE_H 30                               // single-line height for the name
+#define MENU_NAMED_TIME_LINE_H 26
 #else
 #define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
 #define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
 #define MENU_NAMED_TIME_FONT_KEY FONT_KEY_GOTHIC_18
+#define MENU_NAME_LINE_H 26
+#define MENU_NAMED_TIME_LINE_H 20
 #endif
 
 
@@ -168,25 +172,6 @@ static void menu_cell_draw(GContext *ctx, const Layer *layer, char *title, GBitm
 
 
 
-// Draw a "durable" marker bar down the right-hand side of a pre-fab cell.
-// Pre-fab timers are immutable presets, so they read differently from the
-// (mutable, running) active timers: a solid vertical bar on the RHS.
-static void menu_cell_draw_prefab_marker(GContext *ctx, const Layer *layer) {
-  GRect b = layer_get_bounds(layer);
-  const int16_t bar_w = 10;
-  const int16_t bar_margin = 6;
-  GRect bar = GRect(b.size.w - bar_w - bar_margin, b.size.h / 4, bar_w, b.size.h / 2);
-#ifdef PBL_COLOR
-  GColor bar_color = menu_cell_layer_is_highlighted(layer) ? GColorWhite : GColorPictonBlue;
-#else
-  GColor bar_color = menu_cell_layer_is_highlighted(layer) ? GColorWhite : GColorBlack;
-#endif
-  graphics_context_set_fill_color(ctx, bar_color);
-  graphics_fill_rect(ctx, bar, 2, GCornersAll);
-}
-
-
-
 // Draw a named active-timer cell as two lines: the name on top and the
 // countdown time beneath it (feature 3, layout chosen by the operator). Icon on
 // the left and progress bar at the bottom, matching the unnamed layout. The
@@ -217,20 +202,18 @@ static void menu_cell_draw_named(GContext *ctx, const Layer *layer, const char *
 
   int16_t text_x = icon_w + 2;
   int16_t text_w = b.size.w - text_x - 4;
-  GRect measure = GRect(0, 0, text_w, b.size.h);
-  GSize name_sz = graphics_text_layout_get_content_size(name, name_font, measure,
-    GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-  GSize time_sz = graphics_text_layout_get_content_size(time_str, time_font, measure,
-    GTextOverflowModeFill, GTextAlignmentLeft);
+  // Fixed single-line heights: the name is clamped to one line (trailing
+  // ellipsis) so a long name can never wrap and push the time off the cell —
+  // better to see part of the name AND the duration than the whole name alone.
   int16_t prog_space = progress ? (MENU_CELL_PROG_THICK + 4) : 0;
-  int16_t top = (b.size.h - prog_space - name_sz.h - time_sz.h) / 2;
+  int16_t top = (b.size.h - prog_space - MENU_NAME_LINE_H - MENU_NAMED_TIME_LINE_H) / 2;
   if (top < 0) {
     top = 0;
   }
-  graphics_draw_text(ctx, name, name_font, GRect(text_x, top, text_w, name_sz.h),
+  graphics_draw_text(ctx, name, name_font, GRect(text_x, top, text_w, MENU_NAME_LINE_H),
     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_draw_text(ctx, time_str, time_font,
-    GRect(text_x, top + name_sz.h, text_w, time_sz.h),
+    GRect(text_x, top + MENU_NAME_LINE_H, text_w, MENU_NAMED_TIME_LINE_H),
     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 
   if (progress) {
@@ -262,28 +245,11 @@ static void menu_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
   }
 
   CountdownTimer *countdown_timer = menu_window->callbacks.get_timer(cell_index->row - 1, context);
-  bool is_prefab = menu_window->callbacks.is_prefab &&
-                   menu_window->callbacks.is_prefab(cell_index->row - 1, context);
-  if (is_prefab) {
-    // pre-fab: duration text plus the durable RHS bar. No play/pause icon (never
-    // runs) and no progress bar (nothing to progress). The text is indented by
-    // the icon width so it lines up with the active-timer rows, which draw their
-    // text after the play/pause icon.
-    char *buff = countdown_timer_format_own_buff(countdown_timer);
-    GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-    GRect lay_bounds = layer_get_bounds(cell_layer);
-    int16_t icon_w = gbitmap_get_bounds(menu_window->pause_icon).size.w;
-    GSize txt_size = graphics_text_layout_get_content_size(buff, font, lay_bounds,
-      GTextOverflowModeFill, GTextAlignmentLeft);
-    GRect txt_bounds = GRect(icon_w, (lay_bounds.size.h - txt_size.h) / 2 -
-      txt_size.h * MENU_CELL_TEXT_Y_BUFF_RATIO, lay_bounds.size.w - icon_w, txt_size.h);
-    graphics_draw_text(ctx, buff, font, txt_bounds, GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-    menu_cell_draw_prefab_marker(ctx, cell_layer);
-  } else {
+  {
     char *buff = countdown_timer_format_own_buff(countdown_timer);
     GBitmap *icon = countdown_timer_get_paused(countdown_timer) ?
                     menu_window->pause_icon : menu_window->play_icon;
-    GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+    GFont font = fonts_get_system_font(MENU_TIME_FONT_KEY);
     int32_t progress = TRIG_MAX_ANGLE * countdown_timer_get_current_time(countdown_timer) /
       countdown_timer_get_duration(countdown_timer);
     if (progress >= TRIG_MAX_ANGLE) {

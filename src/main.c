@@ -24,7 +24,6 @@
                           // discarded on load via the size-mismatch guard
 #define PERSIST_VERSION_KEY 46134672
 #define COUNTDOWN_TIMERS_MAX 8
-#define PREFAB_TIMER_COUNT 5 // immutable starter presets (feature 1)
 #define COUNTDOWN_TIMER_SNOOZE_DELAY 60000 // milliseconds
 #define TIMER_MIN_LENGTH 5000 // milliseconds
 #define TIMELINE_MIN_LENGTH 900000 // milliseconds
@@ -53,57 +52,23 @@ static int32_t s_countdown_timer_id_max = 0;
 static AppTimer *s_app_timer = NULL;
 static int64_t s_last_activity = 0;
 
-// Immutable starter pre-fab timers (feature 1). These are duration presets, not
-// running timers: they are never started, edited, deleted, or persisted — they
-// are recreated fresh each launch. Tapping one spawns a new active timer.
-static CountdownTimer *s_prefab_timers[PREFAB_TIMER_COUNT] = {};
-static const int64_t s_prefab_durations_ms[PREFAB_TIMER_COUNT] = {
-  5 * 60000, 10 * 60000, 15 * 60000, 30 * 60000, 45 * 60000
-};
-
-// Unified, duration-ascending view of pre-fabs + active timers for the
-// MenuWindow (feature 2 sort now operates over this combined list). Rebuilt
-// whenever the active set changes; pre-fabs are constant.
-static CountdownTimer *s_display_timers[PREFAB_TIMER_COUNT + COUNTDOWN_TIMERS_MAX] = {};
-static bool s_display_is_prefab[PREFAB_TIMER_COUNT + COUNTDOWN_TIMERS_MAX] = {};
-static uint8_t s_display_count = 0;
-
 /*
- * rebuild the unified display list, sorted by duration ascending (features 1+2)
+ * sort the active timer list by duration ascending (feature 2)
  *
- * Combines the pre-fabs and the active timers into one list ordered by
- * duration. The MenuWindow draws from this list and the DetailWindow tracks its
- * timer by pointer, so rebuilding/reordering is safe — it never invalidates a
- * held timer. Insertion sort is stable, so on a duration tie a pre-fab (added
- * first) sorts ahead of an active timer of the same length. Called after load
- * and after any create/edit/delete of an active timer.
+ * The MenuWindow draws timers in array order and the DetailWindow tracks its
+ * timer by pointer, so re-ordering the pointer array only changes display order
+ * and never invalidates a held timer. Called after load / create / edit.
  */
-static void prv_rebuild_display(void) {
-  s_display_count = 0;
-  for (uint8_t ii = 0; ii < PREFAB_TIMER_COUNT; ii++) {
-    if (s_prefab_timers[ii] != NULL) {
-      s_display_timers[s_display_count] = s_prefab_timers[ii];
-      s_display_is_prefab[s_display_count] = true;
-      s_display_count++;
-    }
-  }
-  for (uint8_t ii = 0; ii < s_countdown_timers_count; ii++) {
-    s_display_timers[s_display_count] = s_countdown_timers[ii];
-    s_display_is_prefab[s_display_count] = false;
-    s_display_count++;
-  }
-  for (int ii = 1; ii < s_display_count; ii++) {
-    CountdownTimer *key = s_display_timers[ii];
-    bool key_prefab = s_display_is_prefab[ii];
+static void prv_sort_countdown_timers(void) {
+  for (int ii = 1; ii < s_countdown_timers_count; ii++) {
+    CountdownTimer *key = s_countdown_timers[ii];
     int64_t key_duration = countdown_timer_get_duration(key);
     int jj = ii - 1;
-    while (jj >= 0 && countdown_timer_get_duration(s_display_timers[jj]) > key_duration) {
-      s_display_timers[jj + 1] = s_display_timers[jj];
-      s_display_is_prefab[jj + 1] = s_display_is_prefab[jj];
+    while (jj >= 0 && countdown_timer_get_duration(s_countdown_timers[jj]) > key_duration) {
+      s_countdown_timers[jj + 1] = s_countdown_timers[jj];
       jj--;
     }
-    s_display_timers[jj + 1] = key;
-    s_display_is_prefab[jj + 1] = key_prefab;
+    s_countdown_timers[jj + 1] = key;
   }
 }
 
@@ -122,7 +87,7 @@ static void prv_dictation_callback(DictationSession *session, DictationSessionSt
   if (status == DictationSessionStatusSuccess && s_dictation_target != NULL &&
       transcription != NULL) {
     countdown_timer_set_name(s_dictation_target, transcription);
-    prv_rebuild_display();
+    prv_sort_countdown_timers();
     if (s_menu_window != NULL) {
       menu_window_reload_data(s_menu_window);
       menu_window_refresh(s_menu_window);
@@ -303,7 +268,7 @@ static void setting_window_complete_callback(int64_t duration, void *context) {
       &s_countdown_timers_count, countdown_timer);
     countdown_timer_start(countdown_timer);
     // features 1+2: rebuild the sorted prefab+active display list
-    prv_rebuild_display();
+    prv_sort_countdown_timers();
     // update visuals
     menu_window_reload_data(s_menu_window);
     menu_window_refresh(s_menu_window);
@@ -323,7 +288,7 @@ static void setting_window_complete_callback(int64_t duration, void *context) {
     countdown_timer_update(countdown_timer, duration, true);
     countdown_timer_start(countdown_timer);
     // features 1+2: the edited duration may change the timer's sort position
-    prv_rebuild_display();
+    prv_sort_countdown_timers();
     menu_window_reload_data(s_menu_window);
     detail_window_deep_refresh(s_detail_window);
     setting_window_pop(setting_window, true);
@@ -414,7 +379,7 @@ static void prv_perform_delete(CountdownTimer *countdown_timer) {
   countdown_timer_destroy(countdown_timer);
   countdown_timer_list_remove(s_countdown_timers, &s_countdown_timers_count, timer_index);
   // features 1+2: rebuild the sorted prefab+active display list after removal
-  prv_rebuild_display();
+  prv_sort_countdown_timers();
   // reload MenuWindow data (no idea why, but this must be called twice or when the last timer
   // is deleted, the "+" cell is stuck at the short cell height)
   menu_window_reload_data(s_menu_window);
@@ -514,8 +479,8 @@ static void detail_window_delete_timer_callback(CountdownTimer *countdown_timer,
  */
 
 static CountdownTimer *menu_window_get_timer_callback(uint8_t index, void *context) {
-  if (index < s_display_count) {
-    return s_display_timers[index];
+  if (index < s_countdown_timers_count) {
+    return s_countdown_timers[index];
   }
   // error handling
   APP_LOG(APP_LOG_LEVEL_ERROR, "Attempted to access timer outside array bounds");
@@ -526,22 +491,11 @@ static CountdownTimer *menu_window_get_timer_callback(uint8_t index, void *conte
 
 /*
  * MenuWindow get timer count callback
- * get the total number of rows (pre-fabs + active timers)
+ * get the number of active timers
  */
 
 static uint8_t menu_window_get_timer_count_callback(void *context) {
-  return s_display_count;
-}
-
-
-
-/*
- * MenuWindow is-prefab callback
- * reports whether the display row is a pre-fab preset or an active timer
- */
-
-static bool menu_window_is_prefab_callback(uint8_t index, void *context) {
-  return (index < s_display_count) ? s_display_is_prefab[index] : false;
+  return s_countdown_timers_count;
 }
 
 
@@ -551,44 +505,13 @@ static bool menu_window_is_prefab_callback(uint8_t index, void *context) {
  */
 
 static void menu_window_click_callback(uint8_t index, void *context) {
-  // row 0 is the "+" — create a new custom timer via the setting window
+  // row 0 is the "+" — create a new timer via the setting window (which now
+  // hosts the pre-fab presets); other rows open that active timer's detail view
   if (index == 0) {
     setting_window_set_timer(s_setting_window, NULL);
     setting_window_push(s_setting_window, true);
-    s_last_activity = countdown_timer_get_epoch_ms();
-    return;
-  }
-
-  uint8_t display_index = index - 1;
-  if (display_index >= s_display_count) {
-    return;
-  }
-
-  if (s_display_is_prefab[display_index]) {
-    // tapping a pre-fab spawns a fresh active timer of that duration and opens it
-    int64_t duration = countdown_timer_get_duration(s_display_timers[display_index]);
-    CountdownTimer *countdown_timer = countdown_timer_create(duration, &s_countdown_timer_id_max);
-    if (countdown_timer != NULL) {
-      countdown_timer_list_add(s_countdown_timers, COUNTDOWN_TIMERS_MAX,
-        &s_countdown_timers_count, countdown_timer);
-      countdown_timer_start(countdown_timer);
-      // push a Timeline pin for long timers, matching the setting-window path
-      if (countdown_timer_get_duration(countdown_timer) >= TIMELINE_MIN_LENGTH) {
-        phone_send_pin(countdown_timer);
-      }
-      prv_rebuild_display();
-      menu_window_reload_data(s_menu_window);
-      menu_window_refresh(s_menu_window);
-      detail_window_set_countdown_timer(s_detail_window, countdown_timer);
-      detail_window_push(s_detail_window, true);
-      detail_window_deep_refresh(s_detail_window);
-      if (s_app_timer != NULL) {
-        app_timer_reschedule(s_app_timer, MIN_REFRESH_DELAY);
-      }
-    }
-  } else {
-    // active timer — open its detail view
-    detail_window_set_countdown_timer(s_detail_window, s_display_timers[display_index]);
+  } else if (index - 1 < s_countdown_timers_count) {
+    detail_window_set_countdown_timer(s_detail_window, s_countdown_timers[index - 1]);
     detail_window_push(s_detail_window, true);
     detail_window_deep_refresh(s_detail_window);
     if (s_app_timer != NULL) {
@@ -621,13 +544,8 @@ static void initialize(void) {
   if (persist_exists(COUNTDOWN_TIMER_ID_PERSIST_KEY)) {
     s_countdown_timer_id_max = persist_read_int(COUNTDOWN_TIMER_ID_PERSIST_KEY);
   }
-  // create the immutable starter pre-fab presets (feature 1)
-  for (uint8_t ii = 0; ii < PREFAB_TIMER_COUNT; ii++) {
-    s_prefab_timers[ii] = countdown_timer_create(s_prefab_durations_ms[ii],
-      &s_countdown_timer_id_max);
-  }
-  // build the initial sorted prefab+active display list (features 1+2)
-  prv_rebuild_display();
+  // present the loaded active timers sorted by duration (feature 2)
+  prv_sort_countdown_timers();
   // cancel wakeup
   wakeup_cancel_all();
 
@@ -636,7 +554,6 @@ static void initialize(void) {
     .get_timer = menu_window_get_timer_callback,
     .get_timer_count = menu_window_get_timer_count_callback,
     .clicked = menu_window_click_callback,
-    .is_prefab = menu_window_is_prefab_callback,
   };
   s_menu_window = menu_window_create(menu_callbacks, true);
   menu_window_set_highlight_color(s_menu_window, PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorBlack));
@@ -681,8 +598,11 @@ static void initialize(void) {
     }
   }
 
-  // (No auto-open of the setting window on an empty active list any more: the
-  // menu always shows the pre-fab presets, so it is a useful landing screen.)
+  // open the setting screen straight away if there are no timers yet
+  if (s_countdown_timers_count == 0) {
+    setting_window_set_timer(s_setting_window, NULL);
+    setting_window_push(s_setting_window, true);
+  }
 
   // start the main update timer
   s_app_timer = app_timer_register(prv_get_next_refresh_delay(), app_timer_callback, NULL);
@@ -766,13 +686,6 @@ static void deinitialize(void) {
   detail_window_destroy(s_detail_window);
   menu_window_destroy(s_menu_window);
   countdown_timer_list_destroy_all(s_countdown_timers, &s_countdown_timers_count);
-  // free the pre-fab presets (never persisted; recreated each launch)
-  for (uint8_t ii = 0; ii < PREFAB_TIMER_COUNT; ii++) {
-    if (s_prefab_timers[ii] != NULL) {
-      countdown_timer_destroy(s_prefab_timers[ii]);
-      s_prefab_timers[ii] = NULL;
-    }
-  }
 #if defined(PBL_MICROPHONE)
   if (s_dictation_session != NULL) {
     dictation_session_destroy(s_dictation_session);

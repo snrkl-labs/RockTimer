@@ -41,6 +41,10 @@
 #define TIMER_MINIMUM_DURATION 5000 // milliseconds
 #define TIMELINE_MINIMUM_DURATION 900000 // milliseconds
 
+// Pre-fab presets, offered in the new-timer flow (feature 1 redesign).
+#define PRESET_COUNT 5
+static const uint8_t s_preset_minutes[PRESET_COUNT] = {5, 10, 15, 30, 45};
+
 
 
 /*******************************************************************************
@@ -64,6 +68,10 @@ struct SettingWindow {
   int32_t         field_values[3];    //< values of selection fields
   char            field_buffs[3][3];  //< buffers to draw field contents
   int8_t          field_selection;    //< index of selected field
+
+  Layer          *preset_layer;       //< pre-fab preset chip below the minute cell
+  int8_t          preset_index;       //< 0 = none ("Preset"), 1..PRESET_COUNT = chosen
+  bool            preset_focused;     //< Flint: SELECT cycle has landed on the chip
 };
 
 
@@ -109,6 +117,147 @@ static void update_sub_text(SettingWindow *setting_window) {
 
 
 /*******************************************************************************
+ * PRE-FAB PRESET SELECTOR (feature 1 redesign)
+ */
+
+// Label for the preset chip: "Preset" when none chosen, else "<n> min".
+static void prv_preset_label(SettingWindow *sw, char *buf, size_t n) {
+  if (sw->preset_index <= 0) {
+    snprintf(buf, n, "Preset");
+  } else {
+    snprintf(buf, n, "%d min", (int)s_preset_minutes[sw->preset_index - 1]);
+  }
+}
+
+// Draw the preset chip. Highlighted while it holds focus (Flint SELECT cycle).
+static void prv_preset_update_proc(Layer *layer, GContext *ctx) {
+  SettingWindow *sw = *(SettingWindow**)layer_get_data(layer);
+  GRect b = layer_get_bounds(layer);
+  bool hl = sw->preset_focused;
+  graphics_context_set_fill_color(ctx, hl ? sw->highlight_color : GColorDarkGray);
+  graphics_fill_rect(ctx, b, 4, GCornersAll);
+  char buf[16];
+  prv_preset_label(sw, buf, sizeof(buf));
+  graphics_context_set_text_color(ctx,
+    hl ? gcolor_legible_over(sw->highlight_color) : GColorWhite);
+  GFont f = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  // rough vertical centre for an 18px font in the chip
+  GRect tr = GRect(0, (b.size.h - 20) / 2, b.size.w, 20);
+  graphics_draw_text(ctx, buf, f, tr, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
+static int64_t prv_manual_duration(SettingWindow *sw) {
+  return (int64_t)sw->field_values[0] * MSEC_IN_HR +
+         (int64_t)sw->field_values[1] * MSEC_IN_MIN +
+         (int64_t)sw->field_values[2] * MSEC_IN_SEC;
+}
+
+// Finish timer creation using either the chosen preset (whole duration) or the
+// manually entered H/M/S when no preset is selected.
+static void prv_complete(SettingWindow *sw) {
+  int64_t duration = (sw->preset_index > 0)
+    ? (int64_t)s_preset_minutes[sw->preset_index - 1] * MSEC_IN_MIN
+    : prv_manual_duration(sw);
+  sw->callbacks.setting_complete(duration, sw);
+}
+
+#if defined(PBL_PLATFORM_EMERY)
+// Emery: tapping the chip opens a single-choice preset picker.
+static void prv_preset_menu_perform(ActionMenu *action_menu, const ActionMenuItem *action,
+                                    void *context) {
+  SettingWindow *sw = (SettingWindow*)context;
+  sw->preset_index = (int8_t)(intptr_t)action_menu_item_get_action_data(action);
+  prv_complete(sw);
+}
+
+static void prv_preset_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *performed,
+                                      void *context) {
+  action_menu_hierarchy_destroy(action_menu_get_root_level(action_menu), NULL, NULL);
+}
+
+static char s_preset_labels[PRESET_COUNT][12];  // must outlive the ActionMenu
+
+static void prv_open_preset_picker(SettingWindow *sw) {
+  ActionMenuLevel *root = action_menu_level_create(PRESET_COUNT);
+  for (int i = 0; i < PRESET_COUNT; i++) {
+    snprintf(s_preset_labels[i], sizeof(s_preset_labels[i]), "%d min", (int)s_preset_minutes[i]);
+    action_menu_level_add_action(root, s_preset_labels[i], prv_preset_menu_perform,
+      (void*)(intptr_t)(i + 1));
+  }
+  ActionMenuConfig config = (ActionMenuConfig) {
+    .root_level = root,
+    .colors = { .background = sw->highlight_color, .foreground = GColorBlack },
+    .align = ActionMenuAlignCenter,
+    .did_close = prv_preset_menu_did_close,
+    .context = sw,
+  };
+  action_menu_open(&config);
+}
+
+static void prv_touch_handler(const TouchEvent *event, void *context) {
+  SettingWindow *sw = (SettingWindow*)context;
+  if (event->type != TouchEvent_Liftoff || sw->preset_layer == NULL) {
+    return;
+  }
+  GRect f = layer_get_frame(sw->preset_layer);
+  GPoint pt = GPoint(event->x, event->y);
+  if (grect_contains_point(&f, &pt)) {
+    prv_open_preset_picker(sw);
+  }
+}
+#else
+// Flint: after H/M/S, SELECT lands focus on the preset chip; UP/DOWN cycle it.
+static void prv_preset_click_config(void *context);
+
+static void prv_enter_preset_focus(SettingWindow *sw) {
+  sw->preset_focused = true;
+  selection_layer_set_active(sw->selection, false);
+  window_set_click_config_provider_with_context(sw->window, prv_preset_click_config, sw);
+  layer_mark_dirty(sw->preset_layer);
+}
+
+static void prv_exit_preset_focus(SettingWindow *sw) {
+  sw->preset_focused = false;
+  selection_layer_set_active(sw->selection, true);
+  selection_layer_set_click_config_onto_window(sw->selection, sw->window);
+  layer_mark_dirty(sw->preset_layer);
+}
+
+static void prv_preset_up(ClickRecognizerRef recognizer, void *context) {
+  SettingWindow *sw = (SettingWindow*)context;
+  sw->preset_index = (sw->preset_index + 1) % (PRESET_COUNT + 1);
+  layer_mark_dirty(sw->preset_layer);
+}
+
+static void prv_preset_down(ClickRecognizerRef recognizer, void *context) {
+  SettingWindow *sw = (SettingWindow*)context;
+  sw->preset_index = (sw->preset_index + PRESET_COUNT) % (PRESET_COUNT + 1);
+  layer_mark_dirty(sw->preset_layer);
+}
+
+static void prv_preset_select(ClickRecognizerRef recognizer, void *context) {
+  prv_complete((SettingWindow*)context);
+}
+
+static void prv_preset_back(ClickRecognizerRef recognizer, void *context) {
+  prv_exit_preset_focus((SettingWindow*)context);
+}
+
+static void prv_preset_click_config(void *context) {
+  window_set_click_context(BUTTON_ID_UP, context);
+  window_set_click_context(BUTTON_ID_DOWN, context);
+  window_set_click_context(BUTTON_ID_SELECT, context);
+  window_set_click_context(BUTTON_ID_BACK, context);
+  window_single_click_subscribe(BUTTON_ID_UP, prv_preset_up);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_preset_down);
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_preset_select);
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_preset_back);
+}
+#endif
+
+
+
+/*******************************************************************************
  * CALLBACKS
  */
 
@@ -131,11 +280,14 @@ static char* selection_handle_get_text(unsigned index, void *context) {
 
 static void selection_handle_complete(void *context) {
   SettingWindow *setting_window = (SettingWindow*)context;
-  int64_t duration = (int64_t)setting_window->field_values[0] * MSEC_IN_HR +
-    (int64_t)setting_window->field_values[1] * MSEC_IN_MIN +
-    (int64_t)setting_window->field_values[2] * MSEC_IN_SEC;
-  // call complete callback
-  setting_window->callbacks.setting_complete(duration, setting_window);
+#if defined(PBL_PLATFORM_EMERY)
+  // Emery: SELECT past seconds completes; presets are reached via touch.
+  prv_complete(setting_window);
+#else
+  // Flint: SELECT past seconds hands focus to the preset chip (UP/DOWN cycle
+  // it, SELECT there completes, BACK returns to H/M/S).
+  prv_enter_preset_focus(setting_window);
+#endif
 }
 
 
@@ -265,6 +417,32 @@ static void prv_window_load(Window* window){
     });
   layer_add_child(window_get_root_layer(setting_window->window), setting_window->selection);
 
+  // create the pre-fab preset chip, centred under the minute (middle) cell
+#ifdef PBL_ROUND
+  int16_t sel_x = 26;
+#else
+  int16_t sel_x = 8;
+#endif
+  int16_t minute_x = sel_x + cell_width + 4;            // + one cell + padding
+  int16_t chip_w = cell_width + 30;
+  int16_t chip_x = minute_x + cell_width / 2 - chip_w / 2;
+  if (chip_x < 4) {
+    chip_x = 4;
+  }
+  if (chip_x + chip_w > (int16_t)screen_width - 4) {
+    chip_w = (int16_t)screen_width - 4 - chip_x;
+  }
+  int16_t chip_h = 22;
+  int16_t chip_y = cell_y_start + cell_height + 2;
+  setting_window->preset_layer = layer_create_with_data(
+    GRect(chip_x, chip_y, chip_w, chip_h), sizeof(SettingWindow*));
+  *(SettingWindow**)layer_get_data(setting_window->preset_layer) = setting_window;
+  layer_set_update_proc(setting_window->preset_layer, prv_preset_update_proc);
+  layer_add_child(root, setting_window->preset_layer);
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_touch_handler, setting_window);
+#endif
+
   // create status bar
   setting_window->status = status_bar_layer_create();
   status_bar_layer_set_colors(setting_window->status, GColorClear, GColorBlack);
@@ -275,7 +453,12 @@ static void prv_window_load(Window* window){
 
 static void prv_window_unload(Window* window){
   SettingWindow *setting_window = window_get_user_data(window);
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();
+#endif
   status_bar_layer_destroy(setting_window->status);
+  layer_destroy(setting_window->preset_layer);
+  setting_window->preset_layer = NULL;
   selection_layer_destroy(setting_window->selection);
   text_layer_destroy(setting_window->sub_text);
   text_layer_destroy(setting_window->main_text);
@@ -335,6 +518,9 @@ bool setting_window_get_topmost_window(SettingWindow *setting_window) {
 
 void setting_window_set_timer(SettingWindow *setting_window, CountdownTimer *countdown_timer) {
   setting_window->countdown_timer = countdown_timer;
+  // reset the preset selector each time the window is opened
+  setting_window->preset_index = 0;
+  setting_window->preset_focused = false;
   // set selection values if a timer was passed in
   int64_t duration = 0;
   if (setting_window->countdown_timer) {

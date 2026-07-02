@@ -61,18 +61,6 @@ typedef void (*MenuWindowClickCallback)(uint8_t index, void *context);
 
 
 /*
- * Callback:    MenuWindowIsPrefab
- * -------------------------------
- * returns whether the timer at the given display index is a pre-fab
- * (an immutable duration preset) rather than an active timer. Used to draw
- * pre-fab rows with a "durable" marker and to route clicks differently.
- */
-
-typedef bool (*MenuWindowIsPrefab)(uint8_t index, void *context);
-
-
-
-/*
  * Structure:   MenuWindowCallbacks
  * --------------------------------
  * structure containing all MenuWindow callbacks
@@ -82,7 +70,6 @@ typedef struct MenuWindowCallbacks {
   MenuWindowGetTimer get_timer;
   MenuWindowGetTimerCount get_timer_count;
   MenuWindowClickCallback clicked;
-  MenuWindowIsPrefab is_prefab;
 } MenuWindowCallbacks;
 
 
