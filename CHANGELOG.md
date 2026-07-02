@@ -3,6 +3,20 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.07.00 — 2026-07-02
+
+### Changed
+- **Preset picker is now a proper wheel**: drag to spin with inertial fling and
+  snap-to-centre (same feel as the timer list), replacing the tap-to-step menu.
+  Long-press to choose; buttons still step/select.
+- Preset values shown as zero-padded **"05min" / "10min" / …**.
+- **Long-press selection blinks** the item (invert/uninvert) before opening, on
+  both the list and the picker, so the activation is noticeable.
+
+### Fixed
+- Setting screen: the **"Presets" chip no longer overlaps the end-time text** —
+  the chip sits just under the inputs and the end-time moved below it.
+
 ## 1.2.4-snrkl-v0.06.00 — 2026-07-02
 
 ### Changed (touch feel — ported from PebbleAlarmApp)
