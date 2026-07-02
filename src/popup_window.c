@@ -310,8 +310,13 @@ static void prv_popup_touch(const TouchEvent *event, void *context) {
   if (event->type != TouchEvent_Liftoff || !popup_window->action_visible) {
     return;
   }
-  int16_t h = layer_get_bounds(window_get_root_layer(popup_window->window)).size.h;
-  if (event->y < h / 2) {
+  GRect b = layer_get_bounds(window_get_root_layer(popup_window->window));
+  // Only taps on/near the action bar (right edge, where the snooze/dismiss icons
+  // are) count — the rest of the popup is inert.
+  if (event->x < b.size.w - ACTION_BAR_WIDTH - 8) {
+    return;
+  }
+  if (event->y < b.size.h / 2) {
     if (popup_window->callbacks.up_click) {
       popup_window->callbacks.up_click(popup_window->countdown_timer, popup_window);
     }

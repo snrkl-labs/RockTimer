@@ -272,7 +272,13 @@ static void prv_detail_touch(const TouchEvent *event, void *context) {
   if (event->type != TouchEvent_Liftoff || detail_window->countdown_timer == NULL) {
     return;
   }
-  int16_t h = layer_get_bounds(window_get_root_layer(detail_window->window)).size.h;
+  GRect b = layer_get_bounds(window_get_root_layer(detail_window->window));
+  // Only taps on/near the action bar (right edge) count — mirroring where the
+  // edit/play-pause/delete icons actually are — so the big timer area is inert.
+  if (event->x < b.size.w - ACTION_BAR_WIDTH - 8) {
+    return;
+  }
+  int16_t h = b.size.h;
   if (event->y < h / 3) {
     detail_window->callbacks.edit_timer(detail_window->countdown_timer, detail_window);
   } else if (event->y < 2 * h / 3) {

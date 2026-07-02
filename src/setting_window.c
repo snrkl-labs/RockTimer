@@ -208,17 +208,64 @@ static void prv_picker_select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
 }
 
 #if defined(PBL_PLATFORM_EMERY)
+// Touch: tap the upper/lower third to scroll one step; LONG-PRESS to choose the
+// centred value (so scrolling never accidentally selects). Buttons also work.
+#define PICKER_LONG_PRESS_MS 400
+#define PICKER_TAP_SLOP 8
+static AppTimer *s_picker_lp_timer = NULL;
+static int  s_picker_press_y = 0;
+static bool s_picker_moved = false;
+static bool s_picker_pressing = false;
+
+static void prv_picker_lp_fire(void *data) {
+  s_picker_lp_timer = NULL;
+  if (s_picker_pressing && !s_picker_moved && s_picker_menu != NULL) {
+    prv_picker_choose(menu_layer_get_selected_index(s_picker_menu).row);
+  }
+  s_picker_pressing = false;
+}
+
 static void prv_picker_touch(const TouchEvent *event, void *context) {
-  if (event->type != TouchEvent_Liftoff || s_picker_menu == NULL) {
+  if (s_picker_menu == NULL) {
     return;
   }
   int16_t h = layer_get_bounds(window_get_root_layer(s_picker_window)).size.h;
-  if (event->y < h / 3) {
-    menu_layer_set_selected_next(s_picker_menu, true, MenuRowAlignCenter, true);
-  } else if (event->y > 2 * h / 3) {
-    menu_layer_set_selected_next(s_picker_menu, false, MenuRowAlignCenter, true);
-  } else {
-    prv_picker_choose(menu_layer_get_selected_index(s_picker_menu).row);
+  switch (event->type) {
+    case TouchEvent_Touchdown:
+      s_picker_press_y = event->y;
+      s_picker_moved = false;
+      s_picker_pressing = true;
+      if (s_picker_lp_timer) {
+        app_timer_cancel(s_picker_lp_timer);
+      }
+      s_picker_lp_timer = app_timer_register(PICKER_LONG_PRESS_MS, prv_picker_lp_fire, NULL);
+      break;
+    case TouchEvent_PositionUpdate:
+      if (event->y - s_picker_press_y > PICKER_TAP_SLOP ||
+          s_picker_press_y - event->y > PICKER_TAP_SLOP) {
+        s_picker_moved = true;
+        if (s_picker_lp_timer) {
+          app_timer_cancel(s_picker_lp_timer);
+          s_picker_lp_timer = NULL;
+        }
+      }
+      break;
+    case TouchEvent_Liftoff:
+      if (s_picker_lp_timer) {
+        app_timer_cancel(s_picker_lp_timer);
+        s_picker_lp_timer = NULL;
+      }
+      // short tap (not held to long-press, not a drag): upper/lower scrolls one
+      if (s_picker_pressing && !s_picker_moved) {
+        if (s_picker_press_y < h / 3) {
+          menu_layer_set_selected_next(s_picker_menu, true, MenuRowAlignCenter, true);
+        } else if (s_picker_press_y > 2 * h / 3) {
+          menu_layer_set_selected_next(s_picker_menu, false, MenuRowAlignCenter, true);
+        }
+        // a centre short tap does nothing — long-press to choose
+      }
+      s_picker_pressing = false;
+      break;
   }
 }
 #endif
