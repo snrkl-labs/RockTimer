@@ -1,7 +1,8 @@
 # Rock Timer — Changelog
 
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
-(upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
+(upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-labs-vX.YY.ZZ`
+(releases through v0.12.00 used `1.2.4-snrkl-vX.YY.ZZ`).
 
 ## 1.2.4-snrkl-v0.12.00 — 2026-07-03
 
