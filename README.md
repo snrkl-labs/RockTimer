@@ -31,3 +31,14 @@ Rock Timer is a fork of
 It targets Flint (`diorite`) and Emery (`emery`).
 
 Built 100% with AI.
+
+## License
+
+Rock Timer is released under the **GNU General Public License v3.0 or later**
+(GPL-3.0-or-later) — see [`LICENSE`](LICENSE).
+
+Modifications © snrkl-labs. Based on
+[`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer), which
+is published without an explicit license; this fork is released under GPLv3 in
+keeping with Core Devices' open-source release of the Pebble software (the
+PebbleOS firmware is Apache-2.0 and the Core mobile app is GPL-3.0).
