@@ -3,6 +3,31 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.02.00 — 2026-07-02
+
+### Added
+- **Pre-fab starter timers** (feature 1): immutable duration presets
+  (5 / 10 / 15 / 30 / 45 min) shown in the list with a "durable" vertical bar on
+  the right. Tapping one starts a fresh active timer of that duration.
+- **Optional timer names** (feature 3): name a newly created timer by voice
+  (Dictation) on **both** Flint and Emery. Named timers show two lines in the
+  list (name over time) and the name appears on the "Time's Up!" popup.
+
+### Changed
+- Duration-ascending sort now spans pre-fabs and active timers as one list.
+- **Larger fonts on Emery** (Pebble Time 2) for the menu and popups.
+- The menu is now the landing screen (no auto-open of the setting window when
+  there are no active timers, since the presets are always present).
+
+### Fixed
+- **Popup icon/text overrun** (upstream bug): the animated shredder ("Timer
+  Deleted") and alarm ("Time's Up!") icons no longer overlap the text — the
+  popup now reserves a bottom text region beneath the icon.
+
+### Persistence
+- `PERSIST_VERSION` bumped 1 → 2 (added the name field). Timers saved by
+  v0.01.00 are discarded once on first launch of this build.
+
 ## 1.2.4-snrkl-v0.01.00 — 2026-07-02
 
 First Rock Timer build. Forked from upstream `pebble-timer` v1.2.4 (commit `eef17b3`).
