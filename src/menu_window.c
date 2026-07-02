@@ -106,11 +106,14 @@ static uint16_t menu_get_num_rows_callback(MenuLayer *menu_layer, uint16_t secti
 // Allows currently selected cell to be larger
 static int16_t menu_get_row_height_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void
 *context) {
+  // Uniform height on rectangular platforms so a touch's Y maps cleanly to a
+  // row (feature 4). Round keeps the taller-selected cell.
+#ifdef PBL_ROUND
   if (menu_layer_get_selected_index(menu_layer).row == cell_index->row) {
     return MENU_LAYER_SELECTED_CELL_HEIGHT;
-  } else {
-    return MENU_LAYER_DEFAULT_CELL_HEIGHT;
   }
+#endif
+  return MENU_LAYER_DEFAULT_CELL_HEIGHT;
 }
 
 // Draw a menu layer cell with optional text, image, and progress bar
@@ -294,6 +297,41 @@ static void menu_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, v
  * menu window initialize
  */
 
+// Emery touch on the list (feature 4): map a tap's Y to a row and activate it
+// (row 0 = "+", others = that timer). Uniform cell height + top-aligned menu
+// makes the mapping exact while the list isn't scrolled (the common case).
+#if defined(PBL_PLATFORM_EMERY)
+static void prv_menu_touch(const TouchEvent *event, void *context) {
+  MenuWindow *menu_window = (MenuWindow*)context;
+  if (event->type != TouchEvent_Liftoff) {
+    return;
+  }
+  int16_t y = event->y - STATUS_BAR_LAYER_HEIGHT;
+  if (y < 0) {
+    return;
+  }
+  uint16_t row = y / MENU_LAYER_DEFAULT_CELL_HEIGHT;
+  uint16_t rows = menu_window->callbacks.get_timer_count(NULL) + 1;
+  if (row >= rows) {
+    return;
+  }
+  menu_layer_set_selected_index(menu_window->menu, MenuIndex(0, row), MenuRowAlignNone, false);
+  menu_window->callbacks.clicked(row, menu_window);
+}
+#endif
+
+static void prv_menu_appear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_menu_touch, window_get_user_data(window));
+#endif
+}
+
+static void prv_menu_disappear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();
+#endif
+}
+
 static MenuWindow *menu_window_init(MenuWindow *menu_window,
                                     MenuWindowCallbacks menu_window_callbacks, bool animated) {
   // load resources
@@ -302,6 +340,11 @@ static MenuWindow *menu_window_init(MenuWindow *menu_window,
   // create window
   menu_window->window = window_create();
   menu_window->callbacks = menu_window_callbacks;
+  window_set_user_data(menu_window->window, menu_window);
+  window_set_window_handlers(menu_window->window, (WindowHandlers){
+    .appear = prv_menu_appear,
+    .disappear = prv_menu_disappear,
+  });
   if (menu_window->play_icon && menu_window->pause_icon && menu_window->window) {
     // get window parameters
     Layer *root = window_get_root_layer(menu_window->window);
@@ -321,9 +364,7 @@ static MenuWindow *menu_window_init(MenuWindow *menu_window,
       .get_num_rows = menu_get_num_rows_callback,
       .draw_row = menu_draw_row_callback,
       .select_click = menu_select_callback,
-#ifdef PBL_ROUND
       .get_cell_height = menu_get_row_height_callback,
-#endif
     });
     menu_layer_set_click_config_onto_window(menu_window->menu, menu_window->window);
     layer_add_child(root, menu_layer_get_layer(menu_window->menu));

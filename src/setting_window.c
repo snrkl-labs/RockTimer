@@ -120,10 +120,10 @@ static void update_sub_text(SettingWindow *setting_window) {
  * PRE-FAB PRESET SELECTOR (feature 1 redesign)
  */
 
-// Label for the preset chip: "Preset" when none chosen, else "<n> min".
+// Label for the preset chip: "Presets" when none chosen, else "<n> min".
 static void prv_preset_label(SettingWindow *sw, char *buf, size_t n) {
   if (sw->preset_index <= 0) {
-    snprintf(buf, n, "Preset");
+    snprintf(buf, n, "Presets");
   } else {
     snprintf(buf, n, "%d min", (int)s_preset_minutes[sw->preset_index - 1]);
   }
@@ -163,6 +163,8 @@ static void prv_complete(SettingWindow *sw) {
 
 #if defined(PBL_PLATFORM_EMERY)
 // Emery: tapping the chip opens a single-choice preset picker.
+static void prv_touch_handler(const TouchEvent *event, void *context);  // fwd decl
+
 static void prv_preset_menu_perform(ActionMenu *action_menu, const ActionMenuItem *action,
                                     void *context) {
   SettingWindow *sw = (SettingWindow*)context;
@@ -173,6 +175,8 @@ static void prv_preset_menu_perform(ActionMenu *action_menu, const ActionMenuIte
 static void prv_preset_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *performed,
                                       void *context) {
   action_menu_hierarchy_destroy(action_menu_get_root_level(action_menu), NULL, NULL);
+  // resume receiving chip taps now that the picker has closed
+  touch_service_subscribe(prv_touch_handler, context);
 }
 
 static char s_preset_labels[PRESET_COUNT][12];  // must outlive the ActionMenu
@@ -191,6 +195,9 @@ static void prv_open_preset_picker(SettingWindow *sw) {
     .did_close = prv_preset_menu_did_close,
     .context = sw,
   };
+  // hand touch to the picker while it's open (otherwise our chip handler eats
+  // the taps and the picker can't be tapped); resumed in did_close
+  touch_service_unsubscribe();
   action_menu_open(&config);
 }
 
@@ -205,8 +212,11 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
     prv_open_preset_picker(sw);
   }
 }
-#else
-// Flint: after H/M/S, SELECT lands focus on the preset chip; UP/DOWN cycle it.
+#endif
+
+// Preset chip button navigation (BOTH platforms): after H/M/S, SELECT lands
+// focus on the chip; UP/DOWN cycle it, SELECT completes, BACK returns to H/M/S.
+// (Emery additionally lets you tap the chip to open the picker above.)
 static void prv_preset_click_config(void *context);
 
 static void prv_enter_preset_focus(SettingWindow *sw) {
@@ -253,7 +263,6 @@ static void prv_preset_click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_preset_select);
   window_single_click_subscribe(BUTTON_ID_BACK, prv_preset_back);
 }
-#endif
 
 
 
@@ -279,15 +288,9 @@ static char* selection_handle_get_text(unsigned index, void *context) {
  */
 
 static void selection_handle_complete(void *context) {
-  SettingWindow *setting_window = (SettingWindow*)context;
-#if defined(PBL_PLATFORM_EMERY)
-  // Emery: SELECT past seconds completes; presets are reached via touch.
-  prv_complete(setting_window);
-#else
-  // Flint: SELECT past seconds hands focus to the preset chip (UP/DOWN cycle
-  // it, SELECT there completes, BACK returns to H/M/S).
-  prv_enter_preset_focus(setting_window);
-#endif
+  // SELECT past seconds hands focus to the preset chip on both platforms
+  // (UP/DOWN cycle it, SELECT completes, BACK returns to H/M/S).
+  prv_enter_preset_focus((SettingWindow*)context);
 }
 
 
@@ -417,23 +420,15 @@ static void prv_window_load(Window* window){
     });
   layer_add_child(window_get_root_layer(setting_window->window), setting_window->selection);
 
-  // create the pre-fab preset chip, centred under the minute (middle) cell
-#ifdef PBL_ROUND
-  int16_t sel_x = 26;
-#else
-  int16_t sel_x = 8;
-#endif
-  int16_t minute_x = sel_x + cell_width + 4;            // + one cell + padding
-  int16_t chip_w = cell_width + 30;
-  int16_t chip_x = minute_x + cell_width / 2 - chip_w / 2;
-  if (chip_x < 4) {
-    chip_x = 4;
-  }
-  if (chip_x + chip_w > (int16_t)screen_width - 4) {
-    chip_w = (int16_t)screen_width - 4 - chip_x;
-  }
-  int16_t chip_h = 22;
-  int16_t chip_y = cell_y_start + cell_height + 2;
+  // Pre-fab preset chip: same size as a number input cell, centred horizontally
+  // (so it sits under the minute cell) and centred vertically in the gap between
+  // the bottom of the input row and the bottom of the screen. A cell-sized chip
+  // also gives touch a much bigger target.
+  int16_t chip_w = cell_width;
+  int16_t chip_h = cell_height;
+  int16_t chip_x = ((int16_t)screen_width - chip_w) / 2;
+  int16_t sel_bottom = cell_y_start + cell_height;
+  int16_t chip_y = sel_bottom + ((int16_t)bounds.size.h - sel_bottom - chip_h) / 2;
   setting_window->preset_layer = layer_create_with_data(
     GRect(chip_x, chip_y, chip_w, chip_h), sizeof(SettingWindow*));
   *(SettingWindow**)layer_get_data(setting_window->preset_layer) = setting_window;
