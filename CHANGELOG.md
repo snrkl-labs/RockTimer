@@ -3,6 +3,24 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.06.00 — 2026-07-02
+
+### Changed (touch feel — ported from PebbleAlarmApp)
+- **Timer list now scrolls properly**: drag to scroll with **inertial fling**
+  (momentum that decays and settles), replacing the janky MenuLayer touch. The
+  list is a custom-drawn scrolling layer now. Buttons still move the selection
+  and open it.
+- **Selection is a long-press** (hold ~0.4s, with a brief flash), not a tap — so
+  scrolling never accidentally opens/selects. Applies to the timer list and the
+  preset picker. Short taps in the picker's upper/lower still step it.
+- **Detail & popup touch targets** are constrained to the action-bar column
+  (aligned with the icons) — a tap in the lower part of the screen no longer
+  triggers delete.
+
+### Backlog (noted)
+- Phone (Clay/PebbleKit-JS) settings to edit the presets list, and to choose the
+  touch activation method (long-press vs double-tap).
+
 ## 1.2.4-snrkl-v0.05.00 — 2026-07-02
 
 ### Changed
