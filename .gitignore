@@ -6,7 +6,7 @@ CMakeLists.txt
 
 node_modules/
 
-# --- snrkl dev-environment conventions ---
+# --- local dev environment (logs, secrets) ---
 logs/
 *_secrets*
 *.env
