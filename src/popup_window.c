@@ -51,6 +51,20 @@
  */
 
 #define NUM_VIBE_INTERVALS 6
+// Reserved title+subtitle region at the bottom of the popup, kept clear of the
+// animated icon above it. Larger fonts + taller region on Emery (bigger screen).
+#if defined(PBL_PLATFORM_EMERY)
+#define POPUP_TITLE_H 34
+#define POPUP_SUB_H 30
+#define POPUP_TITLE_FONT_KEY FONT_KEY_GOTHIC_28_BOLD
+#define POPUP_SUB_FONT_KEY FONT_KEY_GOTHIC_24
+#else
+#define POPUP_TITLE_H 26
+#define POPUP_SUB_H 24
+#define POPUP_TITLE_FONT_KEY FONT_KEY_GOTHIC_18_BOLD
+#define POPUP_SUB_FONT_KEY FONT_KEY_GOTHIC_18
+#endif
+#define POPUP_TEXT_AREA_H (POPUP_TITLE_H + POPUP_SUB_H + 2)
 
 /*******************************************************************************
  * MAIN LOCAL VARIABLES
@@ -71,6 +85,7 @@ struct PopupWindow {
   Window          *window;        //< main window
   Layer           *layer;         //< drawing layer for PDC or image
   TextLayer       *text;          //< displays title text
+  TextLayer       *subtitle_text; //< optional second line (e.g. timer name)
   ActionBarLayer  *action;        //< optional action bar for dialogs
   PopupWindowCallbacks    callbacks;     //< callbacks for optional ActionBar
   GBitmap *snooze_icon,   *stop_icon;    //< icons for ActionBar
@@ -91,6 +106,7 @@ struct PopupWindow {
 
   GColor highlight_color;
   const char* title;
+  const char* subtitle;     //< optional second line, NULL if none (feature 3)
   bool has_action_bar;
   uint32_t pdc_resource;
 };
@@ -137,6 +153,12 @@ static void layers_center_in_window(PopupWindow *popup_window) {
 #else
   int16_t horiz_off = ACTION_BAR_WIDTH;
 #endif
+  // Reserve a fixed text region at the bottom of the popup and centre the
+  // PDC/image in the region *above* it. Centring the icon over the whole window
+  // (upstream behaviour) let the animated icon — which bobs up and down — overlap
+  // the title, especially on the taller Emery screen. Partitioning guarantees
+  // separation regardless of the animation's vertical motion.
+  const int16_t text_area_h = POPUP_TEXT_AREA_H;
 #ifndef PBL_PLATFORM_APLITE
   // change layer size based on PDC size, to center PDC
   GSize pdc_frame = gdraw_command_sequence_get_bounds_size(popup_window->draw_sequence);
@@ -147,7 +169,10 @@ static void layers_center_in_window(PopupWindow *popup_window) {
   } else {
     layer_frame.origin.x = window_frame.size.w / 2 - pdc_frame.w / 2;
   }
-  layer_frame.origin.y = window_frame.size.h / 2 - pdc_frame.h / 2;
+  layer_frame.origin.y = (window_frame.size.h - text_area_h) / 2 - pdc_frame.h / 2;
+  if (layer_frame.origin.y < 0) {
+    layer_frame.origin.y = 0;
+  }
   layer_set_frame(popup_window->layer, layer_frame);
 #else
   // change layer size based on image size, to center image
@@ -163,13 +188,28 @@ static void layers_center_in_window(PopupWindow *popup_window) {
   layer_set_frame(popup_window->layer, layer_frame);
 #endif
 
-  // center the text layer
-  GRect text_frame = layer_get_frame(text_layer_get_layer(popup_window->text));
-  text_frame.size.w = layer_get_bounds(window_get_root_layer(popup_window->window)).size.w -
-    ((popup_window->action_visible) ? horiz_off : 0);
-  layer_set_frame(text_layer_get_layer(popup_window->text), text_frame);
-  text_frame.origin.x = text_frame.origin.y = 0;
-  layer_set_bounds(text_layer_get_layer(popup_window->text), text_frame);
+  // Place the title + optional subtitle in the reserved bottom text region,
+  // clear of the (animated) icon above.
+  GRect win_bounds = layer_get_bounds(window_get_root_layer(popup_window->window));
+  int16_t text_w = win_bounds.size.w - ((popup_window->action_visible) ? horiz_off : 0);
+  int16_t text_top = win_bounds.size.h - text_area_h;
+
+  GRect title_frame = layer_get_frame(text_layer_get_layer(popup_window->text));
+  title_frame.origin.x = 0;
+  title_frame.origin.y = text_top;
+  title_frame.size.w = text_w;
+  layer_set_frame(text_layer_get_layer(popup_window->text), title_frame);
+  layer_set_bounds(text_layer_get_layer(popup_window->text), GRect(0, 0, text_w, title_frame.size.h));
+
+  if (popup_window->subtitle_text != NULL) {
+    GRect sub_frame = layer_get_frame(text_layer_get_layer(popup_window->subtitle_text));
+    sub_frame.origin.x = 0;
+    sub_frame.origin.y = text_top + title_frame.size.h;
+    sub_frame.size.w = text_w;
+    layer_set_frame(text_layer_get_layer(popup_window->subtitle_text), sub_frame);
+    layer_set_bounds(text_layer_get_layer(popup_window->subtitle_text),
+      GRect(0, 0, text_w, sub_frame.size.h));
+  }
 }
 
 
@@ -282,12 +322,21 @@ static void prv_window_load(Window* window){
 #else
   const int text_layer_origin_y = 110;
 #endif
-  popup_window->text = text_layer_create(GRect(0, text_layer_origin_y, bounds.size.w, 36));
-  text_layer_set_font(popup_window->text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
+  popup_window->text = text_layer_create(GRect(0, text_layer_origin_y, bounds.size.w, POPUP_TITLE_H));
+  text_layer_set_font(popup_window->text, fonts_get_system_font(POPUP_TITLE_FONT_KEY));
   text_layer_set_text_alignment(popup_window->text, GTextAlignmentCenter);
   text_layer_set_background_color(popup_window->text, GColorClear);
   text_layer_set_text(popup_window->text, popup_window->title);
   layer_add_child(root, text_layer_get_layer(popup_window->text));
+  // optional subtitle beneath the title (e.g. the timer's name — feature 3)
+  popup_window->subtitle_text = text_layer_create(
+    GRect(0, text_layer_origin_y + POPUP_TITLE_H, bounds.size.w, POPUP_SUB_H));
+  text_layer_set_font(popup_window->subtitle_text, fonts_get_system_font(POPUP_SUB_FONT_KEY));
+  text_layer_set_text_alignment(popup_window->subtitle_text, GTextAlignmentCenter);
+  text_layer_set_background_color(popup_window->subtitle_text, GColorClear);
+  text_layer_set_text(popup_window->subtitle_text,
+    popup_window->subtitle ? popup_window->subtitle : "");
+  layer_add_child(root, text_layer_get_layer(popup_window->subtitle_text));
   // create action bar
   popup_window->action = action_bar_layer_create();
   action_bar_layer_set_context(popup_window->action, popup_window);
@@ -308,6 +357,7 @@ static void prv_window_load(Window* window){
 static void prv_window_unload(Window* window){
   PopupWindow *popup_window = window_get_user_data(window);
   action_bar_layer_destroy(popup_window->action);
+  text_layer_destroy(popup_window->subtitle_text);
   text_layer_destroy(popup_window->text);
   layer_destroy(popup_window->layer);
   window_destroy(popup_window->window);
@@ -358,6 +408,8 @@ PopupWindow *popup_window_create(void) {
   // zero some values
   popup_window->countdown_timer = NULL;
   popup_window->action_visible = false;
+  popup_window->subtitle = NULL;
+  popup_window->subtitle_text = NULL;
 #ifndef PBL_PLATFORM_APLITE
   popup_window->draw_sequence = NULL;
   popup_window->draw_frame = NULL;
@@ -550,6 +602,20 @@ void popup_window_set_image(PopupWindow *popup_window, uint32_t resource_id) {
 
 void popup_window_set_title(PopupWindow *popup_window, const char *text) {
   popup_window->title = text;
+}
+
+
+
+/*
+ * sets an optional subtitle shown beneath the title (e.g. the timer name)
+ * pass NULL to clear it. The string must outlive the popup (not copied).
+ */
+
+void popup_window_set_subtitle(PopupWindow *popup_window, const char *text) {
+  popup_window->subtitle = text;
+  if (popup_window->subtitle_text != NULL) {
+    text_layer_set_text(popup_window->subtitle_text, text ? text : "");
+  }
 }
 
 

@@ -20,7 +20,8 @@
 // constants
 #define COUNTDOWN_TIMER_PERSIST_KEY 72445846
 #define COUNTDOWN_TIMER_ID_PERSIST_KEY 3568356
-#define PERSIST_VERSION 1
+#define PERSIST_VERSION 2 // v2 added CountdownTimer.name[33]; old (v1) blobs are
+                          // discarded on load via the size-mismatch guard
 #define PERSIST_VERSION_KEY 46134672
 #define COUNTDOWN_TIMERS_MAX 8
 #define PREFAB_TIMER_COUNT 5 // immutable starter presets (feature 1)
@@ -106,6 +107,44 @@ static void prv_rebuild_display(void) {
   }
 }
 
+/*
+ * optional voice naming of a newly created timer (feature 3)
+ *
+ * Both Flint and Emery have microphones, so this is offered on both. Guarded by
+ * PBL_MICROPHONE so it compiles to a no-op on any platform that lacks one.
+ */
+#if defined(PBL_MICROPHONE)
+static DictationSession *s_dictation_session = NULL;
+static CountdownTimer *s_dictation_target = NULL;
+
+static void prv_dictation_callback(DictationSession *session, DictationSessionStatus status,
+                                   char *transcription, void *context) {
+  if (status == DictationSessionStatusSuccess && s_dictation_target != NULL &&
+      transcription != NULL) {
+    countdown_timer_set_name(s_dictation_target, transcription);
+    prv_rebuild_display();
+    if (s_menu_window != NULL) {
+      menu_window_reload_data(s_menu_window);
+      menu_window_refresh(s_menu_window);
+    }
+    detail_window_deep_refresh(s_detail_window);
+  }
+  s_dictation_target = NULL;
+}
+
+static void prv_prompt_timer_name(CountdownTimer *countdown_timer) {
+  if (s_dictation_session == NULL) {
+    s_dictation_session = dictation_session_create(32, prv_dictation_callback, NULL);
+  }
+  if (s_dictation_session != NULL) {
+    s_dictation_target = countdown_timer;
+    dictation_session_start(s_dictation_session);
+  }
+}
+#else
+static void prv_prompt_timer_name(CountdownTimer *countdown_timer) {}
+#endif
+
 static uint16_t prv_get_next_refresh_delay(void) {
   if (popup_window_get_topmost_window(s_popup_window)) {
     return POPUP_REFRESH_DELAY;
@@ -158,6 +197,9 @@ static void app_timer_callback(void *data) {
     // show timer confirmation window
     popup_window_set_countdown_timer(s_popup_window, countdown_timer);
     popup_window_set_title(s_popup_window, "Time's Up!");
+    // feature 3: show the timer's name beneath the title if it has one
+    popup_window_set_subtitle(s_popup_window, countdown_timer_has_name(countdown_timer) ?
+      countdown_timer_get_name(countdown_timer) : NULL);
     popup_window_set_highlight_color(s_popup_window, PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorWhite));
 #ifdef PBL_PLATFORM_APLITE
     popup_window_set_image(s_popup_window, RESOURCE_ID_IMAGE_ALARM);
@@ -274,6 +316,9 @@ static void setting_window_complete_callback(int64_t duration, void *context) {
     if (countdown_timer_get_duration(countdown_timer) >= TIMELINE_MIN_LENGTH) {
       phone_send_pin(countdown_timer);
     }
+
+    // feature 3: offer to name the new timer by voice (both platforms have a mic)
+    prv_prompt_timer_name(countdown_timer);
   } else {
     countdown_timer_update(countdown_timer, duration, true);
     countdown_timer_start(countdown_timer);
@@ -379,6 +424,7 @@ static void prv_perform_delete(CountdownTimer *countdown_timer) {
 
   // show timer confirmation window
   popup_window_set_title(s_popup_window, "Timer Deleted");
+  popup_window_set_subtitle(s_popup_window, NULL);
   popup_window_set_highlight_color(s_popup_window, PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorWhite));
 #ifdef PBL_PLATFORM_APLITE
   popup_window_set_image(s_popup_window, RESOURCE_ID_IMAGE_SHREADER);
@@ -727,6 +773,12 @@ static void deinitialize(void) {
       s_prefab_timers[ii] = NULL;
     }
   }
+#if defined(PBL_MICROPHONE)
+  if (s_dictation_session != NULL) {
+    dictation_session_destroy(s_dictation_session);
+    s_dictation_session = NULL;
+  }
+#endif
 }
 
 

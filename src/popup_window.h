@@ -279,6 +279,17 @@ void popup_window_set_title(PopupWindow *popup_window, const char *text);
 
 
 /*
+ * Function:    popup_window_set_subtitle
+ * --------------------------------------
+ * sets an optional second line shown beneath the title (e.g. the timer name)
+ * pass NULL to clear it; the string is not copied and must outlive the popup
+ */
+
+void popup_window_set_subtitle(PopupWindow *popup_window, const char *text);
+
+
+
+/*
  * Function:    popup_window_set_highlight_color
  * ---------------------------------------------
  * sets the over-all color scheme of the PopupWindow

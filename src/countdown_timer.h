@@ -402,3 +402,13 @@ CountdownTimer *countdown_timer_list_get_closest_timer_after(CountdownTimer **ti
                                                        CountdownTimer *after_countdown_timer);
 
 time_t countdown_timer_get_last_update(CountdownTimer *countdown_timer);
+
+/*
+ * Function:    countdown_timer_get_name / _set_name / _has_name
+ * ------------------------------------------------------------
+ * optional user label (max 32 chars) for a CountdownTimer (feature 3)
+ */
+
+const char *countdown_timer_get_name(CountdownTimer *countdown_timer);
+void countdown_timer_set_name(CountdownTimer *countdown_timer, const char *name);
+bool countdown_timer_has_name(CountdownTimer *countdown_timer);

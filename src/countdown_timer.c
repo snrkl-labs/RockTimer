@@ -79,6 +79,7 @@ struct CountdownTimer {
   char        buff[16];     //< buffer for printing time string into
   bool        paused;       //< current state
   time_t      last_update;
+  char        name[33];     //< optional user label, "" if unset (feature 3)
 } __attribute__((__packed__));
 
 
@@ -559,4 +560,40 @@ char *countdown_timer_format_own_buff(CountdownTimer *countdown_timer) {
 
 time_t countdown_timer_get_last_update(CountdownTimer *countdown_timer) {
   return countdown_timer->last_update;
+}
+
+
+
+/*
+ * gets the optional user label of a CountdownTimer ("" if none set)
+ */
+
+const char *countdown_timer_get_name(CountdownTimer *countdown_timer) {
+  return countdown_timer->name;
+}
+
+
+
+/*
+ * sets the optional user label of a CountdownTimer
+ *
+ * copies at most 32 characters; a NULL clears the name
+ */
+
+void countdown_timer_set_name(CountdownTimer *countdown_timer, const char *name) {
+  if (name == NULL) {
+    countdown_timer->name[0] = '\0';
+    return;
+  }
+  strncpy(countdown_timer->name, name, sizeof(countdown_timer->name) - 1);
+  countdown_timer->name[sizeof(countdown_timer->name) - 1] = '\0';
+}
+
+
+/*
+ * gets whether a CountdownTimer has a non-empty name
+ */
+
+bool countdown_timer_has_name(CountdownTimer *countdown_timer) {
+  return countdown_timer->name[0] != '\0';
 }

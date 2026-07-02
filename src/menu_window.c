@@ -37,6 +37,15 @@
 #define MENU_LAYER_DEFAULT_CELL_HEIGHT 52
 #define MENU_LAYER_SELECTED_CELL_HEIGHT 65
 
+// Larger fonts on Emery (Pebble Time 2) — bigger screen, easier reading.
+#if defined(PBL_PLATFORM_EMERY)
+#define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD
+#define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
+#else
+#define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
+#define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_18_BOLD
+#endif
+
 
 
 /*******************************************************************************
@@ -175,6 +184,65 @@ static void menu_cell_draw_prefab_marker(GContext *ctx, const Layer *layer) {
 
 
 
+// Draw a named active-timer cell as two lines: the name on top and the
+// countdown time beneath it (feature 3, layout chosen by the operator). Icon on
+// the left and progress bar at the bottom, matching the unnamed layout. The
+// name+time block is vertically centred so it adapts to each platform's cell
+// height.
+static void menu_cell_draw_named(GContext *ctx, const Layer *layer, const char *name,
+                                 char *time_str, GBitmap *icon, int32_t progress,
+                                 GColor prog_fore, GColor prog_back) {
+  GRect b = layer_get_bounds(layer);
+  GFont name_font = fonts_get_system_font(MENU_NAME_FONT_KEY);
+  GFont time_font = fonts_get_system_font(MENU_NAME_FONT_KEY);
+
+  int16_t icon_w = 0;
+  if (icon) {
+    GRect ib = gbitmap_get_bounds(icon);
+    icon_w = ib.size.w;
+#ifdef PBL_COLOR
+    graphics_context_set_compositing_mode(ctx, GCompOpAnd);
+#else
+    if (menu_cell_layer_is_highlighted(layer)) {
+      graphics_context_set_compositing_mode(ctx, GCompOpAssignInverted);
+    }
+#endif
+    graphics_draw_bitmap_in_rect(ctx, icon, GRect(0, (b.size.h - ib.size.h) / 2,
+      ib.size.w, ib.size.h));
+    graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+  }
+
+  int16_t text_x = icon_w + 2;
+  int16_t text_w = b.size.w - text_x - 4;
+  GRect measure = GRect(0, 0, text_w, b.size.h);
+  GSize name_sz = graphics_text_layout_get_content_size(name, name_font, measure,
+    GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  GSize time_sz = graphics_text_layout_get_content_size(time_str, time_font, measure,
+    GTextOverflowModeFill, GTextAlignmentLeft);
+  int16_t prog_space = progress ? (MENU_CELL_PROG_THICK + 4) : 0;
+  int16_t top = (b.size.h - prog_space - name_sz.h - time_sz.h) / 2;
+  if (top < 0) {
+    top = 0;
+  }
+  graphics_draw_text(ctx, name, name_font, GRect(text_x, top, text_w, name_sz.h),
+    GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, time_str, time_font,
+    GRect(text_x, top + name_sz.h, text_w, time_sz.h),
+    GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+
+  if (progress) {
+    GRect prg = GRect(MENU_CELL_PROG_BORDER, b.size.h - MENU_CELL_PROG_THICK - 3,
+      b.size.w - MENU_CELL_PROG_BORDER * 2, MENU_CELL_PROG_THICK);
+    graphics_context_set_fill_color(ctx, prog_back);
+    graphics_fill_rect(ctx, prg, 1, GCornersAll);
+    prg.size.w = prg.size.w * progress / TRIG_MAX_ANGLE;
+    graphics_context_set_fill_color(ctx, prog_fore);
+    graphics_fill_rect(ctx, prg, 1, GCornersAll);
+  }
+}
+
+
+
 /*
  * draw each row for menu layer
  */
@@ -230,8 +298,14 @@ static void menu_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
 #endif
 #endif
     }
-    menu_cell_draw(ctx, cell_layer, buff, icon, progress, font, MENU_CELL_CENTERED, progress_fg_color,
-      progress_bg_color);
+    if (countdown_timer_has_name(countdown_timer)) {
+      // feature 3: two-line cell — name on top, time beneath
+      menu_cell_draw_named(ctx, cell_layer, countdown_timer_get_name(countdown_timer), buff, icon,
+        progress, progress_fg_color, progress_bg_color);
+    } else {
+      menu_cell_draw(ctx, cell_layer, buff, icon, progress, font, MENU_CELL_CENTERED,
+        progress_fg_color, progress_bg_color);
+    }
   }
 }
 
