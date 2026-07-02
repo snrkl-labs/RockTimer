@@ -3,6 +3,24 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.04.00 — 2026-07-02
+
+### Added
+- **Feature 4 — touch the timer list** (Emery): tap a row to open that timer,
+  tap "+" to start a new one.
+
+### Changed
+- **Preset chip reachable by buttons on both platforms** (SELECT cycles
+  H→M→S→chip), not just Flint — so presets work regardless of touch.
+- **Preset chip enlarged** to a full input-cell size and centred in the gap
+  below the time fields (much bigger touch target); relabelled **"Presets"**.
+- Menu cells are a uniform height (needed for exact touch row-mapping).
+
+### Notes
+- The system preset **picker** (ActionMenu) opens on tap but did not respond to
+  taps in the emulator — needs on-device confirmation of touch-select (it is
+  button-navigable regardless).
+
 ## 1.2.4-snrkl-v0.03.00 — 2026-07-02
 
 ### Changed
