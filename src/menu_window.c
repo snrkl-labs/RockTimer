@@ -156,6 +156,25 @@ static void menu_cell_draw(GContext *ctx, const Layer *layer, char *title, GBitm
 
 
 
+// Draw a "durable" marker bar down the right-hand side of a pre-fab cell.
+// Pre-fab timers are immutable presets, so they read differently from the
+// (mutable, running) active timers: a solid vertical bar on the RHS.
+static void menu_cell_draw_prefab_marker(GContext *ctx, const Layer *layer) {
+  GRect b = layer_get_bounds(layer);
+  const int16_t bar_w = 5;
+  const int16_t bar_margin = 6;
+  GRect bar = GRect(b.size.w - bar_w - bar_margin, b.size.h / 4, bar_w, b.size.h / 2);
+#ifdef PBL_COLOR
+  GColor bar_color = menu_cell_layer_is_highlighted(layer) ? GColorWhite : GColorPictonBlue;
+#else
+  GColor bar_color = menu_cell_layer_is_highlighted(layer) ? GColorWhite : GColorBlack;
+#endif
+  graphics_context_set_fill_color(ctx, bar_color);
+  graphics_fill_rect(ctx, bar, 2, GCornersAll);
+}
+
+
+
 /*
  * draw each row for menu layer
  */
@@ -168,9 +187,20 @@ static void menu_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
   if (cell_index->row == 0) {
     menu_cell_draw(ctx, cell_layer, "+", NULL, 0, fonts_get_system_font(FONT_KEY_GOTHIC_28),
       true, GColorBlack, GColorWhite);
+    return;
+  }
+
+  CountdownTimer *countdown_timer = menu_window->callbacks.get_timer(cell_index->row - 1, context);
+  bool is_prefab = menu_window->callbacks.is_prefab &&
+                   menu_window->callbacks.is_prefab(cell_index->row - 1, context);
+  if (is_prefab) {
+    // pre-fab: just its duration text plus the durable RHS bar. No play/pause
+    // icon (never runs) and no progress bar (nothing to progress).
+    char *buff = countdown_timer_format_own_buff(countdown_timer);
+    menu_cell_draw(ctx, cell_layer, buff, NULL, 0, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+      MENU_CELL_CENTERED, GColorBlack, GColorWhite);
+    menu_cell_draw_prefab_marker(ctx, cell_layer);
   } else {
-    CountdownTimer *countdown_timer = menu_window->callbacks.get_timer(cell_index->row - 1,
-                                                                       context);
     char *buff = countdown_timer_format_own_buff(countdown_timer);
     GBitmap *icon = countdown_timer_get_paused(countdown_timer) ?
                     menu_window->pause_icon : menu_window->play_icon;
