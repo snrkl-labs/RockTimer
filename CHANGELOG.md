@@ -3,6 +3,33 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.03.00 — 2026-07-02
+
+### Changed
+- **Pre-fabs moved into the new-timer flow** (feature 1 redesign). The main list
+  is active timers + "+" again. In the new-timer screen a preset chip sits under
+  the minute cell (5/10/15/30/45 min); choosing one sets the whole duration,
+  default "—" keeps manual H:M:S.
+  - **Flint:** SELECT cycles H→M→S→preset chip (UP/DOWN cycle it, SELECT
+    completes, BACK returns to H:M:S).
+  - **Emery:** tap the chip to open a single-choice preset picker.
+- **Timer name in the list is clamped to one line** (trailing ellipsis) so a
+  long name can't hide the duration.
+
+### Added
+- **Emery touch** on the running screen (feature 5: tap top/middle/bottom =
+  edit / play-pause / delete-with-confirm) and on the alert popup (feature 6:
+  tap top = snooze, bottom = dismiss).
+
+### Deferred
+- Feature 4 (tapping a specific list row): the SDK MenuLayer has no point→row
+  hit-test, so it needs a custom list; not done in this build.
+
+### Verification
+- Flint preset flow verified on-emulator (chip focus/cycle/complete). Emery
+  chip renders; **touch tap mapping needs on-device verification** — the
+  emulator can't inject touchscreen taps.
+
 ## 1.2.4-snrkl-v0.02.01 — 2026-07-02
 
 ### Fixed
