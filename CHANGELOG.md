@@ -3,6 +3,16 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.08.00 — 2026-07-02
+
+### Fixed
+- **Presets chip now responds to touch when editing an existing timer** (it was
+  dead because the detail view unsubscribed touch after the setting window
+  subscribed it; now the setting window subscribes on appear).
+- **Delete confirmation is touch-enabled**: replaced the system menu (which
+  ignored taps) with a custom Cancel/Delete modal — long-press an option to
+  activate (with a blink), or use the buttons; Back cancels.
+
 ## 1.2.4-snrkl-v0.07.00 — 2026-07-02
 
 ### Changed
