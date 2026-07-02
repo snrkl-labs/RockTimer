@@ -3,6 +3,19 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.02.01 — 2026-07-02
+
+### Fixed
+- **Crash when a timer went off** after cancelling the name Dictation (and more
+  generally on the second popup): the popup's subtitle text layer was used
+  after being freed. Now nulled on unload and the subtitle is stored in an
+  owned buffer.
+
+### Changed
+- **Larger name font** in the timer list (name is now bigger than the time
+  beneath it).
+- **Timer name now shown on the running (detail) screen** footer when set.
+
 ## 1.2.4-snrkl-v0.02.00 — 2026-07-02
 
 ### Added
