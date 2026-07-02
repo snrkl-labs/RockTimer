@@ -52,7 +52,8 @@
 #define FLING_FRICT_D   100
 #define FLING_MIN_PX    2      // stop below this momentum
 #define LONG_PRESS_MS   400    // hold (without moving) this long to select a row
-#define FLASH_MS        120    // row highlights this long before it opens
+#define FLASH_MS        90     // per blink toggle before the row opens
+#define FLASH_TOGGLES   4      // invert/uninvert blinks on select
 
 
 
@@ -74,10 +75,10 @@ struct MenuWindow {
 static MenuWindow *s_active = NULL;
 static int  s_scroll_y = 0;      //< pixel scroll offset
 static int  s_sel_row = 0;       //< highlighted row (button navigation)
-static int  s_flash_row = -1;    //< row flashing before it opens (-1 when none)
 
 #if defined(PBL_PLATFORM_EMERY)
 // touch-only state (drag / fling / long-press)
+static int  s_flash_row = -1;    //< row flashing before it opens (-1 when none)
 static int  s_touch_start_y = 0;
 static int  s_touch_start_scroll = 0;
 static int  s_touch_last_y = 0;
@@ -88,6 +89,8 @@ static AppTimer *s_fling_timer = NULL;
 static AppTimer *s_lp_timer = NULL;
 static AppTimer *s_flash_timer = NULL;
 static int  s_press_row = -1;    //< row under a current press (candidate)
+static int  s_flash_left = 0;    //< remaining blink toggles before opening
+static bool s_flash_on = false;  //< current blink phase
 #endif
 
 
@@ -229,7 +232,12 @@ static void prv_list_update_proc(Layer *layer, GContext *ctx) {
       continue;  // off-screen
     }
     GRect cell = GRect(0, y, b.size.w, MENU_CELL_H);
-    bool hl = (row == (uint16_t)s_sel_row) || (row == (uint16_t)s_flash_row);
+    bool hl = (row == (uint16_t)s_sel_row);
+#if defined(PBL_PLATFORM_EMERY)
+    if (s_flash_left > 0 && row == (uint16_t)s_flash_row) {
+      hl = s_flash_on;  // blink the row being selected
+    }
+#endif
     if (hl) {
       graphics_context_set_fill_color(ctx, mw->highlight_color);
       graphics_fill_rect(ctx, cell, 0, GCornerNone);
@@ -267,28 +275,39 @@ static void prv_activate_row(MenuWindow *mw, int row) {
 }
 
 #if defined(PBL_PLATFORM_EMERY)
-static void prv_flash_done(void *data) {
+// Blink the pressed row (invert/uninvert a few times) then open it, so the
+// long-press registers visibly.
+static void prv_flash_tick(void *data) {
   s_flash_timer = NULL;
-  int row = s_flash_row;
-  s_flash_row = -1;
+  s_flash_left--;
+  s_flash_on = !s_flash_on;
   if (s_active && s_active->list) {
     layer_mark_dirty(s_active->list);
   }
-  if (s_active) {
-    prv_activate_row(s_active, row);
+  if (s_flash_left > 0) {
+    s_flash_timer = app_timer_register(FLASH_MS, prv_flash_tick, NULL);
+  } else {
+    int row = s_flash_row;
+    s_flash_row = -1;
+    if (s_active) {
+      layer_mark_dirty(s_active->list);
+      prv_activate_row(s_active, row);
+    }
   }
 }
 
 static void prv_flash_and_activate(MenuWindow *mw, int row) {
   s_sel_row = row;
   s_flash_row = row;
+  s_flash_left = FLASH_TOGGLES;
+  s_flash_on = false;  // it's drawn highlighted by default, so start by clearing it
   if (mw->list) {
     layer_mark_dirty(mw->list);
   }
   if (s_flash_timer) {
     app_timer_cancel(s_flash_timer);
   }
-  s_flash_timer = app_timer_register(FLASH_MS, prv_flash_done, NULL);
+  s_flash_timer = app_timer_register(FLASH_MS, prv_flash_tick, NULL);
 }
 
 

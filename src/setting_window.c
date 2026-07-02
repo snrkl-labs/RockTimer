@@ -161,114 +161,225 @@ static void prv_complete(SettingWindow *sw) {
   sw->callbacks.setting_complete(duration, sw);
 }
 
-// ---- Preset picker modal: a looping, centre-selected scrolling list driven by
-// BOTH touch (tap upper/lower to scroll, centre to choose) and buttons
-// (up/down/select). The list is a large virtual row count over the 5 presets so
-// it loops effectively forever; presets increase going down. ----
-#define PICKER_VIRTUAL_ROWS 1000
-#define PICKER_CELL_H 44
+// ---- Preset picker modal: a looping, centre-selected WHEEL with drag + fling
+// (same physics as the timer list). The item at the vertical centre is the
+// selection; presets increase going down and the list loops. Touch: drag to
+// spin, long-press to choose (with a blink). Buttons: up/down step, select
+// chooses. ----
+#if defined(PBL_PLATFORM_EMERY)
+#define PICK_ITEM_H 46
+#else
+#define PICK_ITEM_H 40
+#endif
+#define PICK_FLING_TICK_MS 33
+#define PICK_FLING_GAIN    2
+#define PICK_FLING_FRICT_N 80
+#define PICK_FLING_FRICT_D 100
+#define PICK_FLING_MIN     2
+#define PICK_TAP_SLOP      8
+#define PICK_LONG_PRESS_MS 400
+#define PICK_FLASH_MS      90
+#define PICK_FLASH_TOGGLES 4      // invert/uninvert blinks before choosing
 
 static Window       *s_picker_window = NULL;
-static MenuLayer    *s_picker_menu = NULL;
+static Layer        *s_picker_layer = NULL;
 static SettingWindow *s_picker_owner = NULL;
+static int  s_pick_scroll = 0;    //< pixels; virtual item i is centred when scroll == i*PICK_ITEM_H
 
 #if defined(PBL_PLATFORM_EMERY)
 static void prv_touch_handler(const TouchEvent *event, void *context);  // fwd decl
+static int  s_pick_start_y = 0, s_pick_start_scroll = 0, s_pick_last_y = 0, s_pick_vel = 0;
+static bool s_pick_moved = false, s_pick_pressing = false;
+static int  s_pick_momentum = 0;
+static AppTimer *s_pick_fling_timer = NULL;
+static AppTimer *s_pick_lp_timer = NULL;
+static AppTimer *s_pick_flash_timer = NULL;
+static int  s_pick_flash_left = 0;
+static bool s_pick_flash_on = false;
 #endif
 
-static uint16_t prv_picker_num_rows(MenuLayer *ml, uint16_t section, void *ctx) {
-  return PICKER_VIRTUAL_ROWS;
+// virtual item index nearest the centre (rounds, handling negatives)
+static int prv_pick_selected(void) {
+  int h = PICK_ITEM_H;
+  return (s_pick_scroll >= 0) ? (s_pick_scroll + h / 2) / h : -(((-s_pick_scroll) + h / 2) / h);
 }
 
-static int16_t prv_picker_cell_height(MenuLayer *ml, MenuIndex *ci, void *ctx) {
-  return PICKER_CELL_H;
+static int prv_pick_minutes(int i) {
+  return s_preset_minutes[((i % PRESET_COUNT) + PRESET_COUNT) % PRESET_COUNT];
 }
 
-static void prv_picker_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ci, void *c) {
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%d", (int)s_preset_minutes[ci->row % PRESET_COUNT]);
-  GRect b = layer_get_bounds(cell);
-  b.origin.y += (b.size.h - 30) / 2;
-  graphics_draw_text(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), b,
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
-
-static void prv_picker_choose(uint16_t row) {
+static void prv_picker_choose_idx(int i) {
   SettingWindow *sw = s_picker_owner;
   if (sw == NULL) {
     return;
   }
-  sw->preset_index = (row % PRESET_COUNT) + 1;  // maps to s_preset_minutes[index-1]
+  sw->preset_index = (((i % PRESET_COUNT) + PRESET_COUNT) % PRESET_COUNT) + 1;
   window_stack_remove(s_picker_window, false);
   prv_complete(sw);
 }
 
-static void prv_picker_select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
-  prv_picker_choose(ci->row);
+static void prv_picker_update_proc(Layer *layer, GContext *ctx) {
+  GRect b = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  int cy = b.size.h / 2;
+  int sel = prv_pick_selected();
+  GColor hlc = s_picker_owner ? s_picker_owner->highlight_color
+                              : PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorBlack);
+  int first = (s_pick_scroll - cy) / PICK_ITEM_H - 1;
+  int last  = (s_pick_scroll + cy) / PICK_ITEM_H + 1;
+  for (int i = first; i <= last; i++) {
+    int center = cy + (i * PICK_ITEM_H - s_pick_scroll);
+    GRect cell = GRect(0, center - PICK_ITEM_H / 2, b.size.w, PICK_ITEM_H);
+    bool inv = (i == sel);
+#if defined(PBL_PLATFORM_EMERY)
+    if (i == sel && s_pick_flash_left > 0) {
+      inv = s_pick_flash_on;  // blink the selection while choosing
+    }
+#endif
+    if (inv) {
+      graphics_context_set_fill_color(ctx, hlc);
+      graphics_fill_rect(ctx, cell, 0, GCornerNone);
+    }
+    char buf[10];
+    snprintf(buf, sizeof(buf), "%02dmin", prv_pick_minutes(i));
+    graphics_context_set_text_color(ctx, inv ? gcolor_legible_over(hlc) : GColorBlack);
+    GRect tr = cell;
+    tr.origin.y += (cell.size.h - 28) / 2;
+    graphics_draw_text(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), tr,
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  }
 }
 
 #if defined(PBL_PLATFORM_EMERY)
-// Touch: tap the upper/lower third to scroll one step; LONG-PRESS to choose the
-// centred value (so scrolling never accidentally selects). Buttons also work.
-#define PICKER_LONG_PRESS_MS 400
-#define PICKER_TAP_SLOP 8
-static AppTimer *s_picker_lp_timer = NULL;
-static int  s_picker_press_y = 0;
-static bool s_picker_moved = false;
-static bool s_picker_pressing = false;
-
-static void prv_picker_lp_fire(void *data) {
-  s_picker_lp_timer = NULL;
-  if (s_picker_pressing && !s_picker_moved && s_picker_menu != NULL) {
-    prv_picker_choose(menu_layer_get_selected_index(s_picker_menu).row);
+static void prv_pick_fling_tick(void *ctx) {
+  s_pick_fling_timer = NULL;
+  if (s_pick_momentum == 0 || s_picker_layer == NULL) {
+    return;
   }
-  s_picker_pressing = false;
+  s_pick_scroll += s_pick_momentum;
+  layer_mark_dirty(s_picker_layer);
+  s_pick_momentum = s_pick_momentum * PICK_FLING_FRICT_N / PICK_FLING_FRICT_D;
+  if (s_pick_momentum < PICK_FLING_MIN && s_pick_momentum > -PICK_FLING_MIN) {
+    s_pick_momentum = 0;
+    s_pick_scroll = prv_pick_selected() * PICK_ITEM_H;  // snap to centre
+    layer_mark_dirty(s_picker_layer);
+    return;
+  }
+  s_pick_fling_timer = app_timer_register(PICK_FLING_TICK_MS, prv_pick_fling_tick, NULL);
+}
+
+static void prv_pick_fling_stop(void) {
+  if (s_pick_fling_timer) {
+    app_timer_cancel(s_pick_fling_timer);
+    s_pick_fling_timer = NULL;
+  }
+  s_pick_momentum = 0;
+}
+
+static void prv_pick_flash_tick(void *data) {
+  s_pick_flash_timer = NULL;
+  s_pick_flash_left--;
+  s_pick_flash_on = !s_pick_flash_on;
+  if (s_picker_layer) {
+    layer_mark_dirty(s_picker_layer);
+  }
+  if (s_pick_flash_left > 0) {
+    s_pick_flash_timer = app_timer_register(PICK_FLASH_MS, prv_pick_flash_tick, NULL);
+  } else {
+    prv_picker_choose_idx(prv_pick_selected());
+  }
+}
+
+static void prv_pick_lp_fire(void *data) {
+  s_pick_lp_timer = NULL;
+  if (s_pick_pressing && !s_pick_moved) {
+    // blink the centred item, then choose it
+    s_pick_flash_left = PICK_FLASH_TOGGLES;
+    s_pick_flash_on = false;
+    if (s_picker_layer) {
+      layer_mark_dirty(s_picker_layer);
+    }
+    if (s_pick_flash_timer) {
+      app_timer_cancel(s_pick_flash_timer);
+    }
+    s_pick_flash_timer = app_timer_register(PICK_FLASH_MS, prv_pick_flash_tick, NULL);
+  }
+  s_pick_pressing = false;
 }
 
 static void prv_picker_touch(const TouchEvent *event, void *context) {
-  if (s_picker_menu == NULL) {
+  if (s_picker_layer == NULL) {
     return;
   }
-  int16_t h = layer_get_bounds(window_get_root_layer(s_picker_window)).size.h;
   switch (event->type) {
     case TouchEvent_Touchdown:
-      s_picker_press_y = event->y;
-      s_picker_moved = false;
-      s_picker_pressing = true;
-      if (s_picker_lp_timer) {
-        app_timer_cancel(s_picker_lp_timer);
+      prv_pick_fling_stop();
+      s_pick_start_y = event->y;
+      s_pick_start_scroll = s_pick_scroll;
+      s_pick_last_y = event->y;
+      s_pick_vel = 0;
+      s_pick_moved = false;
+      s_pick_pressing = true;
+      if (s_pick_lp_timer) {
+        app_timer_cancel(s_pick_lp_timer);
       }
-      s_picker_lp_timer = app_timer_register(PICKER_LONG_PRESS_MS, prv_picker_lp_fire, NULL);
+      s_pick_lp_timer = app_timer_register(PICK_LONG_PRESS_MS, prv_pick_lp_fire, NULL);
       break;
-    case TouchEvent_PositionUpdate:
-      if (event->y - s_picker_press_y > PICKER_TAP_SLOP ||
-          s_picker_press_y - event->y > PICKER_TAP_SLOP) {
-        s_picker_moved = true;
-        if (s_picker_lp_timer) {
-          app_timer_cancel(s_picker_lp_timer);
-          s_picker_lp_timer = NULL;
+    case TouchEvent_PositionUpdate: {
+      int dy = event->y - s_pick_start_y;
+      if (dy > PICK_TAP_SLOP || dy < -PICK_TAP_SLOP) {
+        s_pick_moved = true;
+        if (s_pick_lp_timer) {
+          app_timer_cancel(s_pick_lp_timer);
+          s_pick_lp_timer = NULL;
         }
       }
+      s_pick_vel = event->y - s_pick_last_y;
+      s_pick_last_y = event->y;
+      s_pick_scroll = s_pick_start_scroll - dy;
+      layer_mark_dirty(s_picker_layer);
       break;
+    }
     case TouchEvent_Liftoff:
-      if (s_picker_lp_timer) {
-        app_timer_cancel(s_picker_lp_timer);
-        s_picker_lp_timer = NULL;
+      if (s_pick_lp_timer) {
+        app_timer_cancel(s_pick_lp_timer);
+        s_pick_lp_timer = NULL;
       }
-      // short tap (not held to long-press, not a drag): upper/lower scrolls one
-      if (s_picker_pressing && !s_picker_moved) {
-        if (s_picker_press_y < h / 3) {
-          menu_layer_set_selected_next(s_picker_menu, true, MenuRowAlignCenter, true);
-        } else if (s_picker_press_y > 2 * h / 3) {
-          menu_layer_set_selected_next(s_picker_menu, false, MenuRowAlignCenter, true);
+      if (s_pick_moved) {
+        s_pick_momentum = -s_pick_vel * PICK_FLING_GAIN;
+        if (s_pick_momentum >= PICK_FLING_MIN || s_pick_momentum <= -PICK_FLING_MIN) {
+          if (s_pick_fling_timer) {
+            app_timer_cancel(s_pick_fling_timer);
+          }
+          s_pick_fling_timer = app_timer_register(PICK_FLING_TICK_MS, prv_pick_fling_tick, NULL);
+        } else {
+          s_pick_scroll = prv_pick_selected() * PICK_ITEM_H;  // snap
+          layer_mark_dirty(s_picker_layer);
         }
-        // a centre short tap does nothing — long-press to choose
       }
-      s_picker_pressing = false;
+      s_pick_pressing = false;
       break;
   }
 }
 #endif
+
+static void prv_pick_up(ClickRecognizerRef r, void *ctx) {
+  s_pick_scroll -= PICK_ITEM_H;
+  if (s_picker_layer) layer_mark_dirty(s_picker_layer);
+}
+static void prv_pick_down(ClickRecognizerRef r, void *ctx) {
+  s_pick_scroll += PICK_ITEM_H;
+  if (s_picker_layer) layer_mark_dirty(s_picker_layer);
+}
+static void prv_pick_select(ClickRecognizerRef r, void *ctx) {
+  prv_picker_choose_idx(prv_pick_selected());
+}
+static void prv_pick_click_config(void *ctx) {
+  window_single_click_subscribe(BUTTON_ID_UP, prv_pick_up);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_pick_down);
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_pick_select);
+}
 
 static void prv_picker_appear(Window *window) {
 #if defined(PBL_PLATFORM_EMERY)
@@ -279,6 +390,11 @@ static void prv_picker_appear(Window *window) {
 static void prv_picker_disappear(Window *window) {
 #if defined(PBL_PLATFORM_EMERY)
   touch_service_unsubscribe();
+  prv_pick_fling_stop();
+  if (s_pick_flash_timer) {
+    app_timer_cancel(s_pick_flash_timer);
+    s_pick_flash_timer = NULL;
+  }
   if (s_picker_owner != NULL) {
     touch_service_subscribe(prv_touch_handler, s_picker_owner);  // resume chip taps
   }
@@ -287,28 +403,16 @@ static void prv_picker_disappear(Window *window) {
 
 static void prv_picker_load(Window *window) {
   GRect b = layer_get_bounds(window_get_root_layer(window));
-  s_picker_menu = menu_layer_create(b);
-  menu_layer_set_center_focused(s_picker_menu, true);   // middle item is the selection
-  menu_layer_set_callbacks(s_picker_menu, NULL, (MenuLayerCallbacks){
-    .get_num_rows = prv_picker_num_rows,
-    .get_cell_height = prv_picker_cell_height,
-    .draw_row = prv_picker_draw_row,
-    .select_click = prv_picker_select_click,
-  });
-  menu_layer_set_highlight_colors(s_picker_menu,
-    PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorBlack),
-    PBL_IF_COLOR_ELSE(GColorBlack, GColorWhite));
-  menu_layer_set_click_config_onto_window(s_picker_menu, window);
-  layer_add_child(window_get_root_layer(window), menu_layer_get_layer(s_picker_menu));
-  // start mid-list on a multiple of PRESET_COUNT so the centred item is "5"
-  uint16_t start = PICKER_VIRTUAL_ROWS / 2;
-  start -= start % PRESET_COUNT;
-  menu_layer_set_selected_index(s_picker_menu, MenuIndex(0, start), MenuRowAlignCenter, false);
+  s_picker_layer = layer_create(b);
+  layer_set_update_proc(s_picker_layer, prv_picker_update_proc);
+  layer_add_child(window_get_root_layer(window), s_picker_layer);
+  s_pick_scroll = 0;  // item 0 (=5 min) centred
+  window_set_click_config_provider(window, prv_pick_click_config);
 }
 
 static void prv_picker_unload(Window *window) {
-  menu_layer_destroy(s_picker_menu);
-  s_picker_menu = NULL;
+  layer_destroy(s_picker_layer);
+  s_picker_layer = NULL;
   window_destroy(s_picker_window);
   s_picker_window = NULL;
 }
@@ -549,9 +653,14 @@ static void prv_window_load(Window* window){
   int16_t chip_h = cell_height;
   int16_t chip_x = ((int16_t)screen_width - chip_w) / 2;
   int16_t sel_bottom = cell_y_start + cell_height;
-  int16_t chip_y = sel_bottom + ((int16_t)bounds.size.h - sel_bottom - chip_h) / 2;
+  // chip sits just below the input row; the end-time sub_text moves below the
+  // chip so the two no longer overlap
+  int16_t chip_y = sel_bottom + 4;
   setting_window->preset_layer = layer_create_with_data(
     GRect(chip_x, chip_y, chip_w, chip_h), sizeof(SettingWindow*));
+  // push the end-time text down beneath the chip
+  layer_set_frame(text_layer_get_layer(setting_window->sub_text),
+    GRect(1, chip_y + chip_h + 2, bounds.size.w, 26));
   *(SettingWindow**)layer_get_data(setting_window->preset_layer) = setting_window;
   layer_set_update_proc(setting_window->preset_layer, prv_preset_update_proc);
   layer_add_child(root, setting_window->preset_layer);
