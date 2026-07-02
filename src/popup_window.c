@@ -302,6 +302,39 @@ static void click_config_provider(void *context) {
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click_handler);
 }
 
+// Emery touch (feature 6): while the action bar is showing, the upper half
+// snoozes and the lower half dismisses, mirroring UP/DOWN. A tap is a Liftoff.
+#if defined(PBL_PLATFORM_EMERY)
+static void prv_popup_touch(const TouchEvent *event, void *context) {
+  PopupWindow *popup_window = (PopupWindow*)context;
+  if (event->type != TouchEvent_Liftoff || !popup_window->action_visible) {
+    return;
+  }
+  int16_t h = layer_get_bounds(window_get_root_layer(popup_window->window)).size.h;
+  if (event->y < h / 2) {
+    if (popup_window->callbacks.up_click) {
+      popup_window->callbacks.up_click(popup_window->countdown_timer, popup_window);
+    }
+  } else {
+    if (popup_window->callbacks.down_click) {
+      popup_window->callbacks.down_click(popup_window);
+    }
+  }
+}
+#endif
+
+static void prv_popup_appear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_popup_touch, window_get_user_data(window));
+#endif
+}
+
+static void prv_popup_disappear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();
+#endif
+}
+
 static void prv_window_load(Window* window){
   PopupWindow *popup_window = window_get_user_data(window);
   // get window parameters
@@ -451,7 +484,9 @@ void popup_window_push(PopupWindow *popup_window, bool animated) {
     window_set_window_handlers(popup_window->window,
       (WindowHandlers){
         .load = prv_window_load,
-        .unload = prv_window_unload
+        .unload = prv_window_unload,
+        .appear = prv_popup_appear,
+        .disappear = prv_popup_disappear
       });
   }
   if (popup_window->window) {

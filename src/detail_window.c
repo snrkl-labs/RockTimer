@@ -263,6 +263,38 @@ static void prv_window_load(Window* window){
   layer_add_child(root, status_bar_layer_get_layer(detail_window->status));
 }
 
+// Emery touch (feature 5): the screen splits into vertical thirds mirroring the
+// action bar — upper = edit, centre = play/pause, lower = delete (which shows
+// the confirmation). A tap is a Liftoff event.
+#if defined(PBL_PLATFORM_EMERY)
+static void prv_detail_touch(const TouchEvent *event, void *context) {
+  DetailWindow *detail_window = (DetailWindow*)context;
+  if (event->type != TouchEvent_Liftoff || detail_window->countdown_timer == NULL) {
+    return;
+  }
+  int16_t h = layer_get_bounds(window_get_root_layer(detail_window->window)).size.h;
+  if (event->y < h / 3) {
+    detail_window->callbacks.edit_timer(detail_window->countdown_timer, detail_window);
+  } else if (event->y < 2 * h / 3) {
+    detail_window->callbacks.playpause_timer(detail_window->countdown_timer, detail_window);
+  } else {
+    detail_window->callbacks.delete_timer(detail_window->countdown_timer, detail_window);
+  }
+}
+#endif
+
+static void prv_detail_appear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_detail_touch, window_get_user_data(window));
+#endif
+}
+
+static void prv_detail_disappear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();
+#endif
+}
+
 static void prv_window_unload(Window* window){
   DetailWindow *detail_window = window_get_user_data(window);
   status_bar_layer_destroy(detail_window->status);
@@ -327,7 +359,9 @@ void detail_window_push(DetailWindow *detail_window, bool animated) {
     window_set_window_handlers(detail_window->window,
       (WindowHandlers){
         .load = prv_window_load,
-        .unload = prv_window_unload
+        .unload = prv_window_unload,
+        .appear = prv_detail_appear,
+        .disappear = prv_detail_disappear
       });
   }
   if (detail_window->window) {
