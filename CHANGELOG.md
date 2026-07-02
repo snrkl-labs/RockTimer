@@ -3,6 +3,21 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.10.00 — 2026-07-02
+
+### Changed — app identity & icon
+- **Developer is now "snrkl"** (was "Pebble"): `package.json` `author` →
+  `companyName` in the phone app's DEVELOPER field.
+- **New app icon** (operator redesign): an hourglass — blue tile / white glass /
+  orange sand on Emery, black-on-white 1-bit twin on Flint. Replaces the old
+  white-on-transparent egg-timer.
+- **Fixes the missing phone-app icon**: the old icon was white-on-transparent and
+  rendered invisibly on the Core app's white app list; the new icon is opaque and
+  visible.
+- **Description** now states Rock Timer is a fork of the official Pebble timer app
+  (`coredevices/pebble-timer` v1.2.4) developed by snrkl (README + package
+  metadata + Forgejo repo description).
+
 ## 1.2.4-snrkl-v0.09.00 — 2026-07-02
 
 ### Added — phone settings page (Clay)
