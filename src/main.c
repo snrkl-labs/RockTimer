@@ -417,57 +417,200 @@ static void prv_perform_delete(CountdownTimer *countdown_timer) {
 
 
 /*
- * delete confirmation ActionMenu (feature 7)
- *
- * The DetailWindow's DOWN button (and, later, the touch lower-zone on Emery)
- * routes to detail_window_delete_timer_callback, which now opens a small modal
- * ActionMenu instead of deleting outright. "Delete" performs the deletion;
- * "Cancel" or the Back button dismisses without deleting. Works identically on
- * Flint and Emery.
+ * delete confirmation (feature 7) — a custom touch+button modal, because the
+ * system ActionMenu is not touch-selectable. Two options, Cancel (top) and
+ * Delete (bottom): buttons move/select (Back cancels); touch long-presses a
+ * row (with a blink) to activate. Works on Flint and Emery.
  */
+#define CONFIRM_LP_MS    400
+#define CONFIRM_FLASH_MS 90
+#define CONFIRM_FLASH_N  4
+#define CONFIRM_SLOP     8
 
-static void prv_delete_confirm_cb(ActionMenu *action_menu, const ActionMenuItem *action,
-                                  void *context) {
-  CountdownTimer *countdown_timer = (CountdownTimer*)action_menu_item_get_action_data(action);
-  if (countdown_timer != NULL) {
-    prv_perform_delete(countdown_timer);
+static Window *s_confirm_window = NULL;
+static Layer  *s_confirm_layer = NULL;
+static CountdownTimer *s_confirm_timer = NULL;
+static int s_confirm_sel = 0;   // 0 = Cancel, 1 = Delete
+#if defined(PBL_PLATFORM_EMERY)
+static AppTimer *s_confirm_lp = NULL;
+static AppTimer *s_confirm_flash = NULL;
+static int  s_confirm_press = -1;
+static int  s_confirm_start_y = 0;
+static int  s_confirm_flash_left = 0;
+static bool s_confirm_moved = false;
+static bool s_confirm_flash_on = false;
+#endif
+
+static int prv_confirm_opt_top(GRect b) { return b.size.h / 3; }
+static int prv_confirm_row_h(GRect b)   { return (b.size.h - prv_confirm_opt_top(b)) / 2; }
+
+static void prv_confirm_update(Layer *layer, GContext *ctx) {
+  GRect b = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, "Delete timer?", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+    GRect(4, STATUS_BAR_LAYER_HEIGHT + 8, b.size.w - 8, 28),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  int top = prv_confirm_opt_top(b), rowh = prv_confirm_row_h(b);
+  const char *labels[2] = { "Cancel", "Delete" };
+  for (int i = 0; i < 2; i++) {
+    GRect cell = GRect(0, top + i * rowh, b.size.w, rowh);
+    bool hl = (i == s_confirm_sel);
+#if defined(PBL_PLATFORM_EMERY)
+    if (s_confirm_flash_left > 0 && i == s_confirm_press) {
+      hl = s_confirm_flash_on;
+    }
+#endif
+    GColor accent = (i == 1) ? PBL_IF_COLOR_ELSE(GColorRed, GColorBlack)
+                             : PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorBlack);
+    if (hl) {
+      graphics_context_set_fill_color(ctx, accent);
+      graphics_fill_rect(ctx, cell, 0, GCornerNone);
+    }
+    graphics_context_set_text_color(ctx, hl ? gcolor_legible_over(accent) : GColorBlack);
+    GRect tr = cell;
+    tr.origin.y += (rowh - 26) / 2;
+    graphics_draw_text(ctx, labels[i], fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), tr,
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    graphics_context_set_stroke_color(ctx, GColorLightGray);
+    graphics_draw_line(ctx, GPoint(0, cell.origin.y), GPoint(b.size.w, cell.origin.y));
   }
 }
 
-static void prv_delete_cancel_cb(ActionMenu *action_menu, const ActionMenuItem *action,
-                                 void *context) {
-  // no-op: selecting an item closes the menu automatically, leaving the timer intact
+static void prv_confirm_activate(int sel) {
+  CountdownTimer *t = s_confirm_timer;
+  if (s_confirm_window) {
+    window_stack_remove(s_confirm_window, true);
+  }
+  if (sel == 1 && t != NULL) {
+    prv_perform_delete(t);
+  }
 }
 
-static void prv_delete_menu_did_close(ActionMenu *action_menu,
-                                      const ActionMenuItem *performed_action, void *context) {
-  // free the hierarchy created for this confirmation
-  ActionMenuLevel *root = action_menu_get_root_level(action_menu);
-  action_menu_hierarchy_destroy(root, NULL, NULL);
+static void prv_confirm_up(ClickRecognizerRef r, void *c) {
+  s_confirm_sel = 0;
+  if (s_confirm_layer) layer_mark_dirty(s_confirm_layer);
+}
+static void prv_confirm_down(ClickRecognizerRef r, void *c) {
+  s_confirm_sel = 1;
+  if (s_confirm_layer) layer_mark_dirty(s_confirm_layer);
+}
+static void prv_confirm_select(ClickRecognizerRef r, void *c) { prv_confirm_activate(s_confirm_sel); }
+static void prv_confirm_backb(ClickRecognizerRef r, void *c)  { prv_confirm_activate(0); }
+static void prv_confirm_click_config(void *c) {
+  window_single_click_subscribe(BUTTON_ID_UP, prv_confirm_up);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_confirm_down);
+  window_single_click_subscribe(BUTTON_ID_SELECT, prv_confirm_select);
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_confirm_backb);
+}
+
+#if defined(PBL_PLATFORM_EMERY)
+static void prv_confirm_flash_tick(void *d) {
+  s_confirm_flash = NULL;
+  s_confirm_flash_left--;
+  s_confirm_flash_on = !s_confirm_flash_on;
+  if (s_confirm_layer) layer_mark_dirty(s_confirm_layer);
+  if (s_confirm_flash_left > 0) {
+    s_confirm_flash = app_timer_register(CONFIRM_FLASH_MS, prv_confirm_flash_tick, NULL);
+  } else {
+    int opt = s_confirm_press;
+    s_confirm_press = -1;
+    prv_confirm_activate(opt);
+  }
+}
+static void prv_confirm_lp_fire(void *d) {
+  s_confirm_lp = NULL;
+  if (s_confirm_press < 0 || s_confirm_moved) {
+    return;
+  }
+  s_confirm_sel = s_confirm_press;
+  s_confirm_flash_left = CONFIRM_FLASH_N;
+  s_confirm_flash_on = false;
+  if (s_confirm_layer) layer_mark_dirty(s_confirm_layer);
+  if (s_confirm_flash) app_timer_cancel(s_confirm_flash);
+  s_confirm_flash = app_timer_register(CONFIRM_FLASH_MS, prv_confirm_flash_tick, NULL);
+}
+static void prv_confirm_touch(const TouchEvent *e, void *ctx) {
+  if (s_confirm_layer == NULL) {
+    return;
+  }
+  GRect b = layer_get_bounds(s_confirm_layer);
+  int top = prv_confirm_opt_top(b), rowh = prv_confirm_row_h(b);
+  switch (e->type) {
+    case TouchEvent_Touchdown: {
+      s_confirm_start_y = e->y;
+      s_confirm_moved = false;
+      int opt = (e->y < top) ? -1 : ((e->y < top + rowh) ? 0 : 1);
+      s_confirm_press = opt;
+      if (s_confirm_lp) {
+        app_timer_cancel(s_confirm_lp);
+        s_confirm_lp = NULL;
+      }
+      if (opt >= 0) {
+        s_confirm_lp = app_timer_register(CONFIRM_LP_MS, prv_confirm_lp_fire, NULL);
+      }
+      break;
+    }
+    case TouchEvent_PositionUpdate:
+      if (e->y - s_confirm_start_y > CONFIRM_SLOP || s_confirm_start_y - e->y > CONFIRM_SLOP) {
+        s_confirm_moved = true;
+        if (s_confirm_lp) {
+          app_timer_cancel(s_confirm_lp);
+          s_confirm_lp = NULL;
+        }
+      }
+      break;
+    case TouchEvent_Liftoff:
+      if (s_confirm_lp) {
+        app_timer_cancel(s_confirm_lp);
+        s_confirm_lp = NULL;
+      }
+      break;
+  }
+}
+#endif
+
+static void prv_confirm_appear(Window *w) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_confirm_touch, NULL);
+#endif
+}
+static void prv_confirm_disappear(Window *w) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_unsubscribe();
+  if (s_confirm_lp) { app_timer_cancel(s_confirm_lp); s_confirm_lp = NULL; }
+  if (s_confirm_flash) { app_timer_cancel(s_confirm_flash); s_confirm_flash = NULL; }
+  s_confirm_flash_left = 0;
+#endif
+}
+static void prv_confirm_load(Window *w) {
+  s_confirm_layer = layer_create(layer_get_bounds(window_get_root_layer(w)));
+  layer_set_update_proc(s_confirm_layer, prv_confirm_update);
+  layer_add_child(window_get_root_layer(w), s_confirm_layer);
+  window_set_click_config_provider(w, prv_confirm_click_config);
+}
+static void prv_confirm_unload(Window *w) {
+  layer_destroy(s_confirm_layer);
+  s_confirm_layer = NULL;
+  window_destroy(s_confirm_window);
+  s_confirm_window = NULL;
 }
 
 /*
- * DetailWindow delete timer callback
- * asks for confirmation before deleting the timer in the detail view
+ * DetailWindow delete timer callback — open the confirmation modal
  */
-
 static void detail_window_delete_timer_callback(CountdownTimer *countdown_timer, void *context) {
-  ActionMenuLevel *root_level = action_menu_level_create(2);
-  action_menu_level_add_action(root_level, "Delete", prv_delete_confirm_cb, countdown_timer);
-  action_menu_level_add_action(root_level, "Cancel", prv_delete_cancel_cb, NULL);
-
-  ActionMenuConfig config = (ActionMenuConfig) {
-    .root_level = root_level,
-    .colors = {
-      .background = PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorWhite),
-      .foreground = GColorBlack,
-    },
-    .align = ActionMenuAlignCenter,
-    .did_close = prv_delete_menu_did_close,
-  };
-  action_menu_open(&config);
-
-  // log activity
+  s_confirm_timer = countdown_timer;
+  s_confirm_sel = 0;  // default to Cancel
+  s_confirm_window = window_create();
+  window_set_window_handlers(s_confirm_window, (WindowHandlers){
+    .load = prv_confirm_load,
+    .unload = prv_confirm_unload,
+    .appear = prv_confirm_appear,
+    .disappear = prv_confirm_disappear,
+  });
+  window_stack_push(s_confirm_window, true);
   s_last_activity = countdown_timer_get_epoch_ms();
 }
 

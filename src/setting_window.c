@@ -664,9 +664,6 @@ static void prv_window_load(Window* window){
   *(SettingWindow**)layer_get_data(setting_window->preset_layer) = setting_window;
   layer_set_update_proc(setting_window->preset_layer, prv_preset_update_proc);
   layer_add_child(root, setting_window->preset_layer);
-#if defined(PBL_PLATFORM_EMERY)
-  touch_service_subscribe(prv_touch_handler, setting_window);
-#endif
 
   // create status bar
   setting_window->status = status_bar_layer_create();
@@ -676,11 +673,23 @@ static void prv_window_load(Window* window){
   update_sub_text(setting_window);
 }
 
-static void prv_window_unload(Window* window){
-  SettingWindow *setting_window = window_get_user_data(window);
+// Subscribe the chip-touch handler on APPEAR (not load) so it isn't clobbered
+// by the window underneath unsubscribing touch on its own disappear — which
+// happens when the setting window is opened over the detail view (editing).
+static void prv_setting_appear(Window *window) {
+#if defined(PBL_PLATFORM_EMERY)
+  touch_service_subscribe(prv_touch_handler, window_get_user_data(window));
+#endif
+}
+
+static void prv_setting_disappear(Window *window) {
 #if defined(PBL_PLATFORM_EMERY)
   touch_service_unsubscribe();
 #endif
+}
+
+static void prv_window_unload(Window* window){
+  SettingWindow *setting_window = window_get_user_data(window);
   status_bar_layer_destroy(setting_window->status);
   layer_destroy(setting_window->preset_layer);
   setting_window->preset_layer = NULL;
@@ -703,7 +712,9 @@ void setting_window_push(SettingWindow *setting_window, bool animated) {
     window_set_window_handlers(setting_window->window,
       (WindowHandlers){
         .load = prv_window_load,
-        .unload = prv_window_unload
+        .unload = prv_window_unload,
+        .appear = prv_setting_appear,
+        .disappear = prv_setting_disappear
       });
   }
   if (setting_window->window) {
