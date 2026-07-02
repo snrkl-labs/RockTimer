@@ -106,7 +106,7 @@ struct PopupWindow {
 
   GColor highlight_color;
   const char* title;
-  const char* subtitle;     //< optional second line, NULL if none (feature 3)
+  char subtitle_buff[64];   //< optional second line (owned copy), "" if none
   bool has_action_bar;
   uint32_t pdc_resource;
 };
@@ -334,8 +334,7 @@ static void prv_window_load(Window* window){
   text_layer_set_font(popup_window->subtitle_text, fonts_get_system_font(POPUP_SUB_FONT_KEY));
   text_layer_set_text_alignment(popup_window->subtitle_text, GTextAlignmentCenter);
   text_layer_set_background_color(popup_window->subtitle_text, GColorClear);
-  text_layer_set_text(popup_window->subtitle_text,
-    popup_window->subtitle ? popup_window->subtitle : "");
+  text_layer_set_text(popup_window->subtitle_text, popup_window->subtitle_buff);
   layer_add_child(root, text_layer_get_layer(popup_window->subtitle_text));
   // create action bar
   popup_window->action = action_bar_layer_create();
@@ -358,6 +357,8 @@ static void prv_window_unload(Window* window){
   PopupWindow *popup_window = window_get_user_data(window);
   action_bar_layer_destroy(popup_window->action);
   text_layer_destroy(popup_window->subtitle_text);
+  popup_window->subtitle_text = NULL;  // avoid a use-after-free if set_subtitle
+                                       // is called before the next reload
   text_layer_destroy(popup_window->text);
   layer_destroy(popup_window->layer);
   window_destroy(popup_window->window);
@@ -408,7 +409,7 @@ PopupWindow *popup_window_create(void) {
   // zero some values
   popup_window->countdown_timer = NULL;
   popup_window->action_visible = false;
-  popup_window->subtitle = NULL;
+  popup_window->subtitle_buff[0] = '\0';
   popup_window->subtitle_text = NULL;
 #ifndef PBL_PLATFORM_APLITE
   popup_window->draw_sequence = NULL;
@@ -608,13 +609,20 @@ void popup_window_set_title(PopupWindow *popup_window, const char *text) {
 
 /*
  * sets an optional subtitle shown beneath the title (e.g. the timer name)
- * pass NULL to clear it. The string must outlive the popup (not copied).
+ * pass NULL to clear it; the string is copied into the popup's own buffer
  */
 
 void popup_window_set_subtitle(PopupWindow *popup_window, const char *text) {
-  popup_window->subtitle = text;
+  // Copy into an owned buffer so we never hold a dangling pointer into a
+  // timer's name (the timer may be freed while the popup lingers).
+  if (text == NULL) {
+    popup_window->subtitle_buff[0] = '\0';
+  } else {
+    strncpy(popup_window->subtitle_buff, text, sizeof(popup_window->subtitle_buff) - 1);
+    popup_window->subtitle_buff[sizeof(popup_window->subtitle_buff) - 1] = '\0';
+  }
   if (popup_window->subtitle_text != NULL) {
-    text_layer_set_text(popup_window->subtitle_text, text ? text : "");
+    text_layer_set_text(popup_window->subtitle_text, popup_window->subtitle_buff);
   }
 }
 

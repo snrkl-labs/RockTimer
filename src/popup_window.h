@@ -282,7 +282,7 @@ void popup_window_set_title(PopupWindow *popup_window, const char *text);
  * Function:    popup_window_set_subtitle
  * --------------------------------------
  * sets an optional second line shown beneath the title (e.g. the timer name)
- * pass NULL to clear it; the string is not copied and must outlive the popup
+ * pass NULL to clear it; the string is copied into the popup's own buffer
  */
 
 void popup_window_set_subtitle(PopupWindow *popup_window, const char *text);

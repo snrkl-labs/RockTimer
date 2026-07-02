@@ -38,12 +38,15 @@
 #define MENU_LAYER_SELECTED_CELL_HEIGHT 65
 
 // Larger fonts on Emery (Pebble Time 2) — bigger screen, easier reading.
+// In a named cell the name is the primary label (bigger) with the time beneath.
 #if defined(PBL_PLATFORM_EMERY)
-#define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD
-#define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
+#define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // unnamed active + prefab time
+#define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_28_BOLD        // name line in a named cell
+#define MENU_NAMED_TIME_FONT_KEY FONT_KEY_GOTHIC_24       // time line beneath a name
 #else
 #define MENU_TIME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
-#define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_18_BOLD
+#define MENU_NAME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
+#define MENU_NAMED_TIME_FONT_KEY FONT_KEY_GOTHIC_18
 #endif
 
 
@@ -194,7 +197,7 @@ static void menu_cell_draw_named(GContext *ctx, const Layer *layer, const char *
                                  GColor prog_fore, GColor prog_back) {
   GRect b = layer_get_bounds(layer);
   GFont name_font = fonts_get_system_font(MENU_NAME_FONT_KEY);
-  GFont time_font = fonts_get_system_font(MENU_NAME_FONT_KEY);
+  GFont time_font = fonts_get_system_font(MENU_NAMED_TIME_FONT_KEY);
 
   int16_t icon_w = 0;
   if (icon) {

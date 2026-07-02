@@ -37,6 +37,14 @@
 #define TEXT_LAYER_MAX_LARGE_CHARACTERS 5
 #define MSEC_IN_SEC 1000
 
+// The LECO time font is numeric-only ([0-9:]), so the name must be drawn with a
+// system (Gothic) font. Larger on Emery for readability.
+#if defined(PBL_PLATFORM_EMERY)
+#define DETAIL_NAME_FONT_KEY FONT_KEY_GOTHIC_24_BOLD
+#else
+#define DETAIL_NAME_FONT_KEY FONT_KEY_GOTHIC_18_BOLD
+#endif
+
 
 
 /*******************************************************************************
@@ -382,10 +390,20 @@ void detail_window_refresh(DetailWindow *detail_window) {
   } else {
     text_layer_set_font(detail_window->main_text, detail_window->large_font);
   }
-  // sub text
-  countdown_timer_format_text(countdown_timer_get_duration(detail_window->countdown_timer),
-    detail_window->sub_buff, sizeof(detail_window->sub_buff));
-  text_layer_set_text(detail_window->sub_text, detail_window->sub_buff);
+  // sub text: show the timer's name if it has one (feature 3), else its total
+  // duration. The name lives in the timer struct (too long for sub_buff), so
+  // point the layer straight at it — it stays valid while this timer is shown.
+  if (countdown_timer_has_name(detail_window->countdown_timer)) {
+    // name uses a system font (the LECO time font has no letters)
+    text_layer_set_font(detail_window->sub_text, fonts_get_system_font(DETAIL_NAME_FONT_KEY));
+    text_layer_set_text(detail_window->sub_text,
+      countdown_timer_get_name(detail_window->countdown_timer));
+  } else {
+    text_layer_set_font(detail_window->sub_text, detail_window->small_font);
+    countdown_timer_format_text(countdown_timer_get_duration(detail_window->countdown_timer),
+      detail_window->sub_buff, sizeof(detail_window->sub_buff));
+    text_layer_set_text(detail_window->sub_text, detail_window->sub_buff);
+  }
 }
 
 
