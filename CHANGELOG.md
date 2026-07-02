@@ -3,6 +3,20 @@
 Rock Timer is a fork of [`coredevices/pebble-timer`](https://github.com/coredevices/pebble-timer)
 (upstream v1.2.4). Fork version scheme: `1.2.4-snrkl-vX.YY.ZZ`.
 
+## 1.2.4-snrkl-v0.09.00 — 2026-07-02
+
+### Added — phone settings page (Clay)
+Open Rock Timer in the Core/Pebble phone app → the gear icon opens a settings
+page that syncs to the watch:
+- **Preset list** — edit the durations (comma-separated minutes) used by the
+  new-timer picker.
+- **Touch activation** — long-press, double-tap, or both. Honoured by the timer
+  list, preset picker, and delete confirmation.
+- **Snooze length** (seconds).
+- **Alarm vibration** — short / long / double / off.
+
+Settings persist on the watch and apply immediately.
+
 ## 1.2.4-snrkl-v0.08.00 — 2026-07-02
 
 ### Fixed
