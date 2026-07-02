@@ -1,6 +1,7 @@
 {
   "version": "0.9.0",
-  "author": "Pebble",
+  "author": "snrkl",
+  "description": "Rock Timer — a fork of the official Pebble timer app (coredevices/pebble-timer, upstream v1.2.4), extended by snrkl. Targets Flint and Emery.",
   "private": true,
   "dependencies": {
     "pebble-clay": "^1.0.4"
